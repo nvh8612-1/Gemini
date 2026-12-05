@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Gemini Chat</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --panel2:#1f232c; --line:#2a2f3a; --text:#e7e9ee; --muted:#8b93a3; --accent:#4f8cff; --danger:#ff5d5d; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { display:flex; flex-direction:column; overflow:hidden; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  textarea,input { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 12px; outline:none; width:100%; }
+  textarea:focus,input:focus { border-color:var(--accent); }
+
+  header { display:flex; align-items:center; gap:10px; padding:12px 14px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0; flex:1; }
+  .icon-btn { background:none; border:none; font-size:22px; padding:6px 10px; border-radius:8px; }
+  .icon-btn:active { background:var(--panel2); }
+
+  #chat { flex:1; overflow-y:auto; padding:16px 12px; display:flex; flex-direction:column; gap:12px; }
+  .msg { max-width:85%; padding:10px 14px; border-radius:16px; white-space:pre-wrap; word-wrap:break-word; line-height:1.5; font-size:15px; }
+  .msg.user { align-self:flex-end; background:var(--accent); color:#fff; border-bottom-right-radius:4px; }
+  .msg.model { align-self:flex-start; background:var(--panel2); border:1px solid var(--line); border-bottom-left-radius:4px; }
+  .msg.error { align-self:center; background:rgba(255,93,93,.12); color:#ffb3b3; border:1px solid rgba(255,93,93,.4); font-size:13px; }
+  .empty { margin:auto; text-align:center; color:var(--muted); font-size:14px; padding:20px; }
+  .typing { color:var(--muted); font-size:13px; align-self:flex-start; }
+
+  .composer { display:flex; gap:8px; padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px)); background:var(--panel); border-top:1px solid var(--line); align-items:flex-end; }
+  .composer textarea { resize:none; max-height:140px; min-height:44px; }
+  .send { background:var(--accent); color:#fff; border:none; border-radius:12px; padding:0 18px; height:44px; font-weight:600; }
+  .send:disabled { opacity:.5; }
+
+  .status { font-size:12px; color:var(--muted); padding:0 14px 6px; background:var(--panel); }
+
+  /* Sidebar */
+  #overlay { position:fixed; inset:0; background:rgba(0,0,0,.5); opacity:0; pointer-events:none; transition:.2s; z-index:10; }
+  #overlay.show { opacity:1; pointer-events:auto; }
+  #drawer { position:fixed; top:0; bottom:0; left:0; width:78%; max-width:300px; background:var(--panel); transform:translateX(-100%); transition:.25s; z-index:11; padding:16px; display:flex; flex-direction:column; gap:12px; overflow-y:auto; }
+  #drawer.show { transform:none; }
+  .drawer-title { font-weight:700; font-size:16px; margin-bottom:4px; }
+  .btn { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 12px; text-align:left; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; text-align:center; font-weight:600; }
+  .label { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.5px; margin-top:6px; }
+  .prompt-item { display:flex; align-items:center; gap:8px; background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .prompt-item.active { border-color:var(--accent); }
+  .prompt-item .name { flex:1; text-align:left; background:none; border:none; padding:0; font-size:14px; }
+  .tag { font-size:11px; color:var(--accent); }
+
+  /* Settings modal */
+  #settings { position:fixed; inset:0; background:var(--bg); z-index:20; display:none; flex-direction:column; }
+  #settings.show { display:flex; }
+  #settings header { gap:8px; }
+  .settings-body { padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; flex:1; }
+  .hint { font-size:12px; color:var(--muted); line-height:1.5; }
+  .row { display:flex; gap:8px; }
+  .row > * { flex:1; }
+  .small-btn { padding:8px 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel2); font-size:13px; }
+  .small-btn.danger { color:var(--danger); }
+  .small-btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .prompt-actions { display:flex; gap:6px; }
+  textarea.code { min-height:160px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13px; }
+</style>
+</head>
+<body>
+
+<header>
+  <button class="icon-btn" id="menuBtn" aria-label="Menu">☰</button>
+  <h1>Gemini Chat</h1>
+  <button class="icon-btn" id="settingsBtn" aria-label="Cài đặt">⚙</button>
+</header>
+
+<div id="status" class="status"></div>
+
+<div id="chat"></div>
+
+<div class="composer">
+  <textarea id="input" rows="1" placeholder="Nhập tin nhắn..."></textarea>
+  <button class="send" id="sendBtn">Gửi</button>
+</div>
+
+<!-- Sidebar -->
+<div id="overlay"></div>
+<aside id="drawer">
+  <div class="drawer-title">Menu</div>
+  <button class="btn primary" id="newChatBtn">+ Trò chuyện mới</button>
+  <div class="label">Prompt</div>
+  <div id="drawerPrompts" style="display:flex;flex-direction:column;gap:8px;"></div>
+  <button class="btn" id="drawerSettings">⚙ Cài đặt API & Prompt</button>
+</aside>
+
+<!-- Settings -->
+<div id="settings">
+  <header>
+    <button class="icon-btn" id="closeSettings" aria-label="Đóng">✕</button>
+    <h1>Cài đặt</h1>
+  </header>
+  <div class="settings-body">
+
+    <div class="card">
+      <div class="label">API key Gemini (Google AI Studio)</div>
+      <div class="hint">Nhập nhiều key, mỗi dòng một key. Nếu key hết quota (lỗi 429) hoặc key sai, app tự đổi sang key tiếp theo và trò chuyện tiếp.</div>
+      <textarea id="keysInput" rows="4" placeholder="AIza...&#10;AIza..."></textarea>
+      <div class="label">Model</div>
+      <input id="modelInput" placeholder="gemini-3.5-flash-lite">
+      <div class="hint">Lấy key miễn phí tại aistudio.google.com. Đang dùng: <span id="keyInfo">-</span></div>
+      <div class="row">
+        <button class="small-btn primary" id="saveKeys">Lưu API & Model</button>
+        <button class="small-btn" id="resetIndex">Reset về key #1</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">Prompt (hướng dẫn cho AI)</div>
+      <div class="hint">Bấm tên prompt để xem nội dung và sửa. Bấm "Dùng" để áp dụng cho cuộc trò chuyện.</div>
+      <div id="promptList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      <div class="label" id="promptFormLabel">Thêm prompt mới</div>
+      <input id="promptName" placeholder="Tên prompt, ví dụ: Dịch thuật">
+      <textarea id="promptText" class="code" placeholder="Nội dung prompt. Ví dụ: Bạn là trợ lý, luôn trả lời bằng tiếng Việt, ngắn gọn, rõ ràng."></textarea>
+      <div class="row">
+        <button class="small-btn primary" id="savePrompt">Lưu prompt</button>
+        <button class="small-btn" id="cancelEdit">Hủy sửa</button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+(function () {
+  const STORE_KEY = 'gc_state_v1';
+  const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+  const MAX_HISTORY = 30;
+
+  const $ = (id) => document.getElementById(id);
+  const chat = $('chat'), input = $('input'), sendBtn = $('sendBtn'), statusEl = $('status');
+
+  let S = load();
+  let editingPromptId = null;
+  let busy = false;
+
+  function defaults() {
+    return {
+      keys: [],
+      model: DEFAULT_MODEL,
+      keyIndex: 0,
+      prompts: [{ id: 'p1', name: 'Trợ lý tiếng Việt', text: 'Bạn là trợ lý AI thân thiện. Luôn trả lời bằng tiếng Việt, rõ ràng và ngắn gọn.' }],
+      activePromptId: 'p1',
+      messages: []
+    };
+  }
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(STORE_KEY));
+      return Object.assign(defaults(), d || {});
+    } catch (e) { return defaults(); }
+  }
+  function save() { localStorage.setItem(STORE_KEY, JSON.stringify(S)); }
+
+  function activePrompt() { return S.prompts.find(p => p.id === S.activePromptId) || null; }
+
+  // ---------- Rendering ----------
+  function renderChat() {
+    chat.innerHTML = '';
+    if (!S.messages.length) {
+      const e = document.createElement('div');
+      e.className = 'empty';
+      e.textContent = 'Bắt đầu trò chuyện. Nhập câu hỏi bên dưới.';
+      chat.appendChild(e);
+    }
+    S.messages.forEach(m => {
+      const d = document.createElement('div');
+      d.className = 'msg ' + (m.role === 'user' ? 'user' : (m.error ? 'error' : 'model'));
+      d.textContent = m.text;
+      chat.appendChild(d);
+    });
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  function renderDrawer() {
+    const box = $('drawerPrompts');
+    box.innerHTML = '';
+    S.prompts.forEach(p => {
+      const row = document.createElement('div');
+      row.className = 'prompt-item' + (p.id === S.activePromptId ? ' active' : '');
+      const b = document.createElement('button');
+      b.className = 'name';
+      b.textContent = p.name;
+      b.onclick = () => { S.activePromptId = p.id; save(); renderDrawer(); renderPrompts(); setStatus('Đang dùng prompt: ' + p.name); };
+      row.appendChild(b);
+      if (p.id === S.activePromptId) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = 'đang dùng'; row.appendChild(t); }
+      box.appendChild(row);
+    });
+  }
+
+  function renderPrompts() {
+    const box = $('promptList');
+    box.innerHTML = '';
+    S.prompts.forEach(p => {
+      const row = document.createElement('div');
+      row.className = 'prompt-item' + (p.id === S.activePromptId ? ' active' : '');
+      const name = document.createElement('button');
+      name.className = 'name';
+      name.textContent = p.name;
+      name.onclick = () => startEdit(p.id);
+      const useBtn = document.createElement('button');
+      useBtn.className = 'small-btn';
+      useBtn.textContent = p.id === S.activePromptId ? 'Đang dùng' : 'Dùng';
+      useBtn.onclick = () => { S.activePromptId = p.id; save(); renderPrompts(); renderDrawer(); };
+      const delBtn = document.createElement('button');
+      delBtn.className = 'small-btn danger';
+      delBtn.textContent = 'Xóa';
+      delBtn.onclick = () => deletePrompt(p.id);
+      const actions = document.createElement('div');
+      actions.className = 'prompt-actions';
+      actions.append(useBtn, delBtn);
+      row.append(name, actions);
+      box.appendChild(row);
+    });
+  }
+
+  function renderKeys() {
+    $('keysInput').value = S.keys.join('\n');
+    $('modelInput').value = S.model || DEFAULT_MODEL;
+    updateKeyInfo();
+  }
+
+  function updateKeyInfo() {
+    const n = S.keys.length;
+    $('keyInfo').textContent = n ? ('key #' + (S.keyIndex % n + 1) + ' / ' + n) : 'chưa có key';
+  }
+
+  function setStatus(t) { statusEl.textContent = t || ''; }
+
+  // ---------- Drawer / settings ----------
+  function openDrawer(v) { $('drawer').classList.toggle('show', v); $('overlay').classList.toggle('show', v); }
+  function openSettings() { openDrawer(false); renderKeys(); renderPrompts(); $('settings').classList.add('show'); }
+  function closeSettings() { $('settings').classList.remove('show'); renderDrawer(); renderChat(); }
+
+  $('menuBtn').onclick = () => openDrawer(true);
+  $('overlay').onclick = () => openDrawer(false);
+  $('settingsBtn').onclick = openSettings;
+  $('drawerSettings').onclick = openSettings;
+  $('closeSettings').onclick = closeSettings;
+
+  $('newChatBtn').onclick = () => {
+    S.messages = []; save(); renderChat(); openDrawer(false); setStatus('Đã tạo trò chuyện mới');
+  };
+
+  // ---------- API keys ----------
+  $('saveKeys').onclick = () => {
+    S.keys = $('keysInput').value.split('\n').map(s => s.trim()).filter(Boolean);
+    S.model = $('modelInput').value.trim() || DEFAULT_MODEL;
+    if (S.keyIndex >= S.keys.length) S.keyIndex = 0;
+    save(); updateKeyInfo(); setStatus('Đã lưu ' + S.keys.length + ' API key');
+  };
+  $('resetIndex').onclick = () => { S.keyIndex = 0; save(); updateKeyInfo(); };
+
+  // ---------- Prompts ----------
+  function startEdit(id) {
+    const p = S.prompts.find(x => x.id === id);
+    if (!p) return;
+    editingPromptId = id;
+    $('promptName').value = p.name;
+    $('promptText').value = p.text;
+    $('promptFormLabel').textContent = 'Sửa prompt: ' + p.name;
+  }
+  function resetPromptForm() {
+    editingPromptId = null;
+    $('promptName').value = ''; $('promptText').value = '';
+    $('promptFormLabel').textContent = 'Thêm prompt mới';
+  }
+  $('savePrompt').onclick = () => {
+    const name = $('promptName').value.trim();
+    const text = $('promptText').value.trim();
+    if (!name || !text) { setStatus('Nhập đủ tên và nội dung prompt'); return; }
+    if (editingPromptId) {
+      const p = S.prompts.find(x => x.id === editingPromptId);
+      if (p) { p.name = name; p.text = text; }
+    } else {
+      const id = 'p' + Date.now();
+      S.prompts.push({ id, name, text });
+      S.activePromptId = id;
+    }
+    save(); resetPromptForm(); renderPrompts(); renderDrawer(); setStatus('Đã lưu prompt');
+  };
+  $('cancelEdit').onclick = resetPromptForm;
+
+  function deletePrompt(id) {
+    if (S.prompts.length <= 1) { setStatus('Cần giữ ít nhất 1 prompt'); return; }
+    S.prompts = S.prompts.filter(p => p.id !== id);
+    if (S.activePromptId === id) S.activePromptId = S.prompts[0].id;
+    if (editingPromptId === id) resetPromptForm();
+    save(); renderPrompts(); renderDrawer();
+  }
+
+  // ---------- Gemini call with key rotation ----------
+  function endpoint(model, key) {
+    return 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
+  }
+
+  async function askGemini() {
+    const keys = S.keys;
+    const history = S.messages.slice(-MAX_HISTORY).map(m => ({
+      role: m.role === 'user' ? 'user' : 'model',
+      parts: [{ text: m.text }]
+    }));
+    const body = { contents: history };
+    const p = activePrompt();
+    if (p) body.systemInstruction = { parts: [{ text: p.text }] };
+
+    const start = S.keyIndex % keys.length;
+    let lastErr = 'Không rõ lỗi';
+
+    for (let i = 0; i < keys.length; i++) {
+      const idx = (start + i) % keys.length;
+      setStatus('Đang gửi bằng key #' + (idx + 1) + ' / ' + keys.length + '...');
+
+      let res, data;
+      try {
+        res = await fetch(endpoint(S.model || DEFAULT_MODEL, keys[idx]), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        data = await res.json().catch(() => ({}));
+      } catch (e) {
+        throw new Error('Lỗi mạng: ' + e.message);
+      }
+
+      if (res.ok) {
+        S.keyIndex = idx; save(); updateKeyInfo();
+        const text = ((data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [])
+          .map(part => part.text || '').join('');
+        if (!text) {
+          const reason = (data.candidates && data.candidates[0] && data.candidates[0].finishReason) || (data.promptFeedback && data.promptFeedback.blockReason) || 'không rõ';
+          throw new Error('Gemini không trả lời được (lý do: ' + reason + ').');
+        }
+        setStatus('');
+        return text;
+      }
+
+      const msg = (data.error && data.error.message) || ('HTTP ' + res.status);
+      lastErr = msg;
+      const rotate = res.status === 429 || res.status === 403 || (res.status === 400 && /key/i.test(msg));
+      if (rotate && i < keys.length - 1) {
+        setStatus('Key #' + (idx + 1) + ' hết quota hoặc lỗi, chuyển sang key tiếp theo...');
+        continue;
+      }
+      if (rotate) break;
+      throw new Error(msg);
+    }
+    throw new Error('Tất cả ' + keys.length + ' key đều lỗi hoặc hết quota. Chi tiết: ' + lastErr);
+  }
+
+  async function send() {
+    if (busy) return;
+    const text = input.value.trim();
+    if (!text) return;
+    if (!S.keys.length) {
+      setStatus('Chưa có API key. Vào Cài đặt để nhập key.');
+      openSettings();
+      return;
+    }
+
+    input.value = ''; autoGrow();
+    S.messages.push({ role: 'user', text });
+    save(); renderChat();
+
+    busy = true; sendBtn.disabled = true;
+    const typing = document.createElement('div');
+    typing.className = 'typing';
+    typing.textContent = 'Gemini đang trả lời...';
+    chat.appendChild(typing);
+    chat.scrollTop = chat.scrollHeight;
+
+    try {
+      const reply = await askGemini();
+      S.messages.push({ role: 'model', text: reply });
+    } catch (e) {
+      S.messages.push({ role: 'model', text: e.message, error: true });
+      setStatus('');
+    }
+    save();
+    busy = false; sendBtn.disabled = false;
+    renderChat();
+  }
+
+  function autoGrow() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+  }
+
+  sendBtn.onclick = send;
+  input.addEventListener('input', autoGrow);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+  });
+
+  // ---------- Init ----------
+  renderChat();
+  renderDrawer();
+  renderPrompts();
+  renderKeys();
+})();
+</script>
+</body>
+</html>
