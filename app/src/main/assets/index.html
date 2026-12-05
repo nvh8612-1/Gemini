@@ -95,6 +95,7 @@
   <button class="btn primary" id="newChatBtn">+ Trò chuyện mới</button>
   <div class="label">Prompt</div>
   <div id="drawerPrompts" style="display:flex;flex-direction:column;gap:8px;"></div>
+  <button class="btn primary" id="syncBtn">☁ Lấy dữ liệu Supabase (ghi đè + realtime)</button>
   <button class="btn" id="drawerSettings">⚙ Cài đặt API & Prompt</button>
 </aside>
 
@@ -112,6 +113,8 @@
       <textarea id="keysInput" rows="4" placeholder="AIza...&#10;AIza..."></textarea>
       <div class="label">Model</div>
       <input id="modelInput" placeholder="gemini-3.5-flash-lite">
+      <div class="label">Mã đồng bộ Supabase (Sync ID)</div>
+      <input id="syncIdInput" placeholder="main">
       <div class="hint">Lấy key miễn phí tại aistudio.google.com. Đang dùng: <span id="keyInfo">-</span></div>
       <div class="row">
         <button class="small-btn primary" id="saveKeys">Lưu API & Model</button>
@@ -135,6 +138,7 @@
   </div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
 <script>
 (function () {
   const STORE_KEY = 'gc_state_v1';
@@ -148,6 +152,43 @@
   let editingPromptId = null;
   let busy = false;
 
+  // ---------- Supabase sync (ghi đè + realtime) ----------
+  const SB_URL = 'https://cjgtwzuwvcoddafyuady.supabase.co';
+  const SB_KEY = 'sb_publishable_hIAvoJUtcwRAK1jP_e-RdQ_UIJB4rG7';
+  const sb = (window.supabase && window.supabase.createClient) ? window.supabase.createClient(SB_URL, SB_KEY) : null;
+  let rtChannel = null;
+
+  function sameMessages(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+
+  async function pullSync() {
+    if (!sb) { setStatus('Không tải được thư viện Supabase (cần Internet).'); return; }
+    setStatus('Đang lấy dữ liệu từ Supabase...');
+    const { data, error } = await sb.from('chats').select('messages').eq('id', S.syncId).maybeSingle();
+    if (error) { setStatus('Lỗi Supabase: ' + error.message); return; }
+    if (!data) { setStatus('Chưa có dữ liệu cho mã "' + S.syncId + '" trên Supabase'); return; }
+    S.messages = Array.isArray(data.messages) ? data.messages : [];
+    save(); renderChat(); setStatus('Đã ghi đè bằng dữ liệu từ Supabase');
+  }
+
+  async function pushSync() {
+    if (!sb) return;
+    const { error } = await sb.from('chats').upsert({ id: S.syncId, messages: S.messages, updated_at: new Date().toISOString() });
+    if (error) setStatus('Không đồng bộ được: ' + error.message);
+  }
+
+  function subscribeRealtime() {
+    if (!sb) return;
+    if (rtChannel) { sb.removeChannel(rtChannel); rtChannel = null; }
+    rtChannel = sb.channel('chat-' + S.syncId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chats', filter: 'id=eq.' + S.syncId }, (payload) => {
+        const row = payload.new;
+        if (!row || !Array.isArray(row.messages)) return;
+        if (sameMessages(row.messages, S.messages)) return;
+        S.messages = row.messages; save(); renderChat(); setStatus('Cập nhật realtime từ Supabase');
+      })
+      .subscribe();
+  }
+
   function defaults() {
     return {
       keys: [],
@@ -155,6 +196,7 @@
       keyIndex: 0,
       prompts: [{ id: 'p1', name: 'Trợ lý tiếng Việt', text: 'Bạn là trợ lý AI thân thiện. Luôn trả lời bằng tiếng Việt, rõ ràng và ngắn gọn.' }],
       activePromptId: 'p1',
+      syncId: 'main',
       messages: []
     };
   }
@@ -207,8 +249,20 @@
     if (last < text.length) addText(container, text.slice(last));
   }
 
+  // Làm sạch ký hiệu markdown dư thừa (chỉ áp dụng cho văn bản thường, không áp dụng cho code)
+  function cleanText(t) {
+    return t
+      .replace(/^[ \t]*#{1,6}[ \t]*/gm, '')          // tiêu đề: "## abc" -> "abc"
+      .replace(/^[ \t]*[*\-][ \t]+/gm, '• ')        // gạch đầu dòng: "* abc" -> "• abc"
+      .replace(/\*\*(.+?)\*\*/g, '$1')              // in đậm: **abc** -> abc
+      .replace(/__(.+?)__/g, '$1')                    // in đậm kiểu khác
+      .replace(/(^|\s)\*(\S[^*\n]*?)\*(?=\s|$|[.,!?])/gm, '$1$2') // in nghiêng: *abc* -> abc
+      .replace(/\*/g, '')                            // dấu * còn sót lại
+      .replace(/\n{3,}/g, '\n\n');
+  }
+
   function addText(container, t) {
-    const v = t.replace(/^\n+|\n+$/g, '');
+    const v = cleanText(t).replace(/^\n+|\n+$/g, '');
     if (!v) return;
     const d = document.createElement('div');
     d.className = 'txt';
@@ -303,6 +357,7 @@
   function renderKeys() {
     $('keysInput').value = S.keys.join('\n');
     $('modelInput').value = S.model || DEFAULT_MODEL;
+    $('syncIdInput').value = S.syncId || 'main';
     updateKeyInfo();
   }
 
@@ -322,16 +377,19 @@
   $('overlay').onclick = () => openDrawer(false);
   $('settingsBtn').onclick = openSettings;
   $('drawerSettings').onclick = openSettings;
+  $('syncBtn').onclick = async () => { openDrawer(false); await pullSync(); subscribeRealtime(); };
   $('closeSettings').onclick = closeSettings;
 
   $('newChatBtn').onclick = () => {
-    S.messages = []; save(); renderChat(); openDrawer(false); setStatus('Đã tạo trò chuyện mới');
+    S.messages = []; save(); renderChat(); openDrawer(false); setStatus('Đã tạo trò chuyện mới'); pushSync();
   };
 
   // ---------- API keys ----------
   $('saveKeys').onclick = () => {
     S.keys = $('keysInput').value.split('\n').map(s => s.trim()).filter(Boolean);
     S.model = $('modelInput').value.trim() || DEFAULT_MODEL;
+    S.syncId = $('syncIdInput').value.trim() || 'main';
+    subscribeRealtime();
     if (S.keyIndex >= S.keys.length) S.keyIndex = 0;
     save(); updateKeyInfo(); setStatus('Đã lưu ' + S.keys.length + ' API key');
   };
@@ -458,6 +516,7 @@
     try {
       const reply = await askGemini();
       S.messages.push({ role: 'model', text: reply });
+      pushSync();
     } catch (e) {
       S.messages.push({ role: 'model', text: e.message, error: true });
       setStatus('');
@@ -483,6 +542,7 @@
   renderDrawer();
   renderPrompts();
   renderKeys();
+  subscribeRealtime();
 })();
 </script>
 </body>
