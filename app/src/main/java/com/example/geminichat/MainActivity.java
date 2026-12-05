@@ -1,6 +1,7 @@
 package com.example.geminichat;
 
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.os.Bundle;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -8,10 +9,10 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import androidx.activity.ComponentActivity;
+
 import androidx.webkit.WebViewAssetLoader;
 
-public class MainActivity extends ComponentActivity {
+public class MainActivity extends Activity {
 
     private WebView webView;
 
