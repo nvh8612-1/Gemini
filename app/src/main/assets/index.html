@@ -61,6 +61,14 @@
   .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:10px; }
   .prompt-actions { display:flex; gap:6px; }
   textarea.code { min-height:160px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13px; }
+
+  .txt { white-space:pre-wrap; word-wrap:break-word; }
+  .msg.model.wide { max-width:100%; width:100%; }
+  .codebox { background:#0b0d12; border:1px solid var(--line); border-radius:10px; overflow:hidden; margin:8px 0; }
+  .codehead { display:flex; align-items:center; justify-content:space-between; padding:6px 10px; background:var(--panel); font-size:12px; color:var(--muted); }
+  .copybtn { background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:6px; padding:3px 10px; font-size:12px; }
+  .copybtn:active { opacity:.7; }
+  .codebox pre { margin:0; padding:10px; overflow-x:auto; font:13px/1.5 ui-monospace,Menlo,Consolas,monospace; color:#d7dae0; white-space:pre; }
 </style>
 </head>
 <body>
@@ -171,11 +179,83 @@
     }
     S.messages.forEach(m => {
       const d = document.createElement('div');
-      d.className = 'msg ' + (m.role === 'user' ? 'user' : (m.error ? 'error' : 'model'));
-      d.textContent = m.text;
+      if (m.role === 'user') {
+        d.className = 'msg user';
+        d.textContent = m.text;
+      } else if (m.error) {
+        d.className = 'msg error';
+        d.textContent = m.text;
+      } else {
+        d.className = 'msg model';
+        renderBody(m.text, d);
+        if (d.querySelector('.codebox')) d.classList.add('wide');
+      }
       chat.appendChild(d);
     });
     chat.scrollTop = chat.scrollHeight;
+  }
+
+  // Tách câu trả lời: đoạn văn thường hiển thị thẳng, khối ```lang ... ``` hiển thị trong khung có nút Copy
+  function renderBody(text, container) {
+    const re = /```([^\n`]*)\n([\s\S]*?)```/g;
+    let last = 0, m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) addText(container, text.slice(last, m.index));
+      addCode(container, (m[1] || '').trim() || 'code', m[2].replace(/\n$/, ''));
+      last = re.lastIndex;
+    }
+    if (last < text.length) addText(container, text.slice(last));
+  }
+
+  function addText(container, t) {
+    const v = t.replace(/^\n+|\n+$/g, '');
+    if (!v) return;
+    const d = document.createElement('div');
+    d.className = 'txt';
+    d.textContent = v;
+    container.appendChild(d);
+  }
+
+  function addCode(container, lang, code) {
+    const box = document.createElement('div');
+    box.className = 'codebox';
+    const head = document.createElement('div');
+    head.className = 'codehead';
+    const label = document.createElement('span');
+    label.textContent = lang;
+    const btn = document.createElement('button');
+    btn.className = 'copybtn';
+    btn.textContent = 'Copy';
+    btn.onclick = () => copyText(code, btn);
+    head.append(label, btn);
+    const pre = document.createElement('pre');
+    const c = document.createElement('code');
+    c.textContent = code;
+    pre.appendChild(c);
+    box.append(head, pre);
+    container.appendChild(box);
+  }
+
+  function copyText(t, btn) {
+    const done = () => {
+      btn.textContent = 'Đã copy';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+    };
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = t;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) { btn.textContent = 'Lỗi'; }
+      ta.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(done).catch(fallback);
+    } else {
+      fallback();
+    }
   }
 
   function renderDrawer() {
