@@ -120,6 +120,9 @@
       <input id="modelInput" placeholder="gemini-3.5-flash-lite">
       <div class="label">Mã đồng bộ Supabase (Sync ID)</div>
       <input id="syncIdInput" placeholder="main">
+      <div class="label">Chuỗi model tự đổi khi lỗi (cách nhau bằng dấu phẩy)</div>
+      <input id="chainInput" placeholder="gemini-3.5-flash-lite,gemini-3.5-flash">
+      <div class="hint">Khi model lỗi, app thử lần lượt từng API key rồi chuyển sang model kế tiếp trong chuỗi.</div>
       <div class="hint">Lấy key miễn phí tại aistudio.google.com. Đang dùng: <span id="keyInfo">-</span></div>
       <div class="row">
         <button class="small-btn primary" id="saveKeys">Lưu API & Model</button>
@@ -202,6 +205,7 @@
       prompts: [{ id: 'p1', name: 'Trợ lý tiếng Việt', text: 'Bạn là trợ lý AI thân thiện. Luôn trả lời bằng tiếng Việt, rõ ràng và ngắn gọn.' }],
       activePromptId: 'p1',
       syncId: 'main',
+      chain: 'gemini-3.5-flash-lite,gemini-3.5-flash,gemini-2.5-flash',
       messages: []
     };
   }
@@ -363,6 +367,7 @@
     $('keysInput').value = S.keys.join('\n');
     $('modelInput').value = S.model || DEFAULT_MODEL;
     $('syncIdInput').value = S.syncId || 'main';
+    $('chainInput').value = S.chain || '';
     updateKeyInfo();
   }
 
@@ -401,6 +406,7 @@
     S.keys = $('keysInput').value.split('\n').map(s => s.trim()).filter(Boolean);
     S.model = $('modelInput').value.trim() || DEFAULT_MODEL;
     S.syncId = $('syncIdInput').value.trim() || 'main';
+    S.chain = $('chainInput').value.trim() || 'gemini-3.5-flash-lite,gemini-3.5-flash,gemini-2.5-flash';
     subscribeRealtime();
     if (S.keyIndex >= S.keys.length) S.keyIndex = 0;
     save(); updateKeyInfo(); setStatus('Đã lưu ' + S.keys.length + ' API key');
@@ -464,7 +470,8 @@
     if (p) body.systemInstruction = { parts: [{ text: p.text }] };
 
     const first = S.model || DEFAULT_MODEL;
-    const models = [first].concat(MODEL_CHAIN.filter(m => m !== first));
+    const chain = (S.chain || '').split(',').map(x => x.trim()).filter(Boolean);
+    const models = [first].concat(chain.filter(m => m !== first));
     let lastErr = 'Không rõ lỗi';
 
     for (let mi = 0; mi < models.length; mi++) {
@@ -507,8 +514,10 @@
         const msg = (data.error && data.error.message) || ('HTTP ' + res.status);
         lastErr = msg;
         // Lỗi do key (hết quota, key sai) -> thử key kế tiếp của cùng model
-        const keyProblem = res.status === 429 || res.status === 403 || (res.status === 400 && /key/i.test(msg));
-        if (!keyProblem) break;   // lỗi do model (không tồn tại, quá tải, 5xx...) -> sang model kế tiếp
+        // Lỗi do yêu cầu sai (không liên quan key/model) thì đổi key cũng vô ích -> dừng
+        const requestProblem = res.status === 400 && !/key/i.test(msg);
+        if (requestProblem) throw new Error(msg);
+        // Mọi lỗi khác (hết quota, key sai, model lỗi/quá tải...) -> đổi sang API key kế tiếp
       }
 
       if (mi < models.length - 1) setStatus('Model ' + model + ' lỗi, đang thử model ' + models[mi + 1] + '...');
