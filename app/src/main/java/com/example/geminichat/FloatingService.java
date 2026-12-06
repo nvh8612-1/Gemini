@@ -1,0 +1,181 @@
+package com.example.geminichat;
+
+import android.annotation.SuppressLint;
+import android.app.Service;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.IBinder;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+
+import androidx.webkit.WebViewAssetLoader;
+
+public class FloatingService extends Service {
+
+    private static final String PAGE = "https://appassets.androidplatform.net/assets/index.html?float=1";
+
+    private WindowManager wm;
+    private ImageView bubble;
+    private WindowManager.LayoutParams bubbleLp;
+    private WebView panel;
+    private WindowManager.LayoutParams panelLp;
+    private WebViewAssetLoader loader;
+
+    private float downRawX, downRawY;
+    private int downX, downY;
+    private boolean moved;
+
+    private int dp(int v) {
+        return Math.round(getResources().getDisplayMetrics().density * v);
+    }
+
+    private int overlayType() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        loader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .build();
+        addBubble();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        return START_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void addBubble() {
+        bubble = new ImageView(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(Color.parseColor("#1f232c"));
+        bg.setStroke(dp(1), Color.parseColor("#2a2f3a"));
+        bubble.setBackground(bg);
+        bubble.setImageResource(R.drawable.ic_gemini);
+        bubble.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        bubbleLp = new WindowManager.LayoutParams(
+                dp(56), dp(56), overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+        bubbleLp.gravity = Gravity.TOP | Gravity.START;
+        bubbleLp.x = dp(0);
+        bubbleLp.y = dp(200);
+
+        bubble.setOnTouchListener((v, e) -> {
+            switch (e.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    downRawX = e.getRawX();
+                    downRawY = e.getRawY();
+                    downX = bubbleLp.x;
+                    downY = bubbleLp.y;
+                    moved = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = e.getRawX() - downRawX;
+                    float dy = e.getRawY() - downRawY;
+                    if (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6)) moved = true;
+                    bubbleLp.x = downX + (int) dx;
+                    bubbleLp.y = downY + (int) dy;
+                    wm.updateViewLayout(bubble, bubbleLp);
+                    if (panel != null) placePanel();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (!moved) togglePanel();
+                    return true;
+            }
+            return false;
+        });
+
+        wm.addView(bubble, bubbleLp);
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void togglePanel() {
+        if (panel != null) {
+            closePanel();
+            return;
+        }
+        panel = new WebView(this);
+        WebSettings s = panel.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        panel.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return loader.shouldInterceptRequest(request.getUrl());
+            }
+        });
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(Color.parseColor("#0f1115"));
+        bg.setStroke(dp(1), Color.parseColor("#2a2f3a"));
+        panel.setBackground(bg);
+        panel.setClipToOutline(true);
+
+        panelLp = new WindowManager.LayoutParams(
+                dp(320), dp(460), overlayType(),
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        panelLp.gravity = Gravity.TOP | Gravity.START;
+        panelLp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+        placePanel();
+
+        panel.loadUrl(PAGE);
+        wm.addView(panel, panelLp);
+    }
+
+    // Đặt cửa sổ chat cạnh bong bóng, không để ra ngoài màn hình
+    private void placePanel() {
+        if (panel == null) return;
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int x = bubbleLp.x + dp(64);
+        if (x + dp(320) > screenW) x = Math.max(0, bubbleLp.x - dp(320) - dp(8));
+        int y = Math.min(Math.max(0, bubbleLp.y), Math.max(0, screenH - dp(460)));
+        panelLp.x = x;
+        panelLp.y = y;
+        wm.updateViewLayout(panel, panelLp);
+    }
+
+    private void closePanel() {
+        if (panel == null) return;
+        try { wm.removeView(panel); } catch (Exception ignored) { }
+        panel.destroy();
+        panel = null;
+    }
+
+    @Override
+    public void onDestroy() {
+        closePanel();
+        if (bubble != null) {
+            try { wm.removeView(bubble); } catch (Exception ignored) { }
+            bubble = null;
+        }
+        super.onDestroy();
+    }
+}

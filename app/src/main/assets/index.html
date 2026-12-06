@@ -69,9 +69,13 @@
   .copybtn { background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:6px; padding:3px 10px; font-size:12px; }
   .copybtn:active { opacity:.7; }
   .codebox pre { margin:0; padding:10px; overflow-x:auto; font:13px/1.5 ui-monospace,Menlo,Consolas,monospace; color:#d7dae0; white-space:pre; }
+  body.float #menuBtn, body.float #drawer, body.float #overlay { display:none; }
+  body.float header { padding:8px 10px; }
+  body.float header h1 { font-size:15px; }
 </style>
 </head>
 <body>
+<script>if (location.search.indexOf("float=1") !== -1) document.body.classList.add("float");</script>
 
 <header>
   <button class="icon-btn" id="menuBtn" aria-label="Menu">☰</button>
