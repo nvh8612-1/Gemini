@@ -99,7 +99,8 @@
   <button class="btn primary" id="newChatBtn">+ Trò chuyện mới</button>
   <div class="label">Prompt</div>
   <div id="drawerPrompts" style="display:flex;flex-direction:column;gap:8px;"></div>
-  <button class="btn primary" id="syncBtn">☁ Lấy dữ liệu Supabase (ghi đè + realtime)</button>
+  <button class="btn primary" id="syncBtn">☁ Lấy dữ liệu trò chuyện Supabase</button>
+  <button class="btn" id="saveSyncBtn">☁ Lưu dữ liệu lên Supabase</button>
   <button class="btn" id="drawerSettings">⚙ Cài đặt API & Prompt</button>
 </aside>
 
@@ -382,6 +383,13 @@
   $('settingsBtn').onclick = openSettings;
   $('drawerSettings').onclick = openSettings;
   $('syncBtn').onclick = async () => { openDrawer(false); await pullSync(); subscribeRealtime(); };
+  $('saveSyncBtn').onclick = async () => {
+    openDrawer(false);
+    if (!sb) { setStatus('Không tải được thư viện Supabase (cần Internet).'); return; }
+    setStatus('Đang lưu lên Supabase...');
+    const { error } = await sb.from('chats').upsert({ id: S.syncId, messages: S.messages, updated_at: new Date().toISOString() });
+    setStatus(error ? 'Lỗi lưu Supabase: ' + error.message : 'Đã lưu ' + S.messages.length + ' tin nhắn lên Supabase');
+  };
   $('closeSettings').onclick = closeSettings;
 
   $('newChatBtn').onclick = () => {
