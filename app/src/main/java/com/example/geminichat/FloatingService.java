@@ -4,6 +4,9 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.util.Log;
+import android.widget.Toast;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.ContextThemeWrapper;
 import android.app.Service;
 import android.content.Intent;
@@ -128,6 +131,7 @@ public class FloatingService extends Service {
             openPanel();
         } catch (Throwable t) {
             Log.e("FloatingService", "Không mở được cửa sổ chat nổi", t);
+            toast("Lỗi mở chat nổi: " + t);
             closePanel();
         }
     }
@@ -160,8 +164,11 @@ public class FloatingService extends Service {
         panelLp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
         placePanel();
 
+        panel.setVisibility(View.VISIBLE);
+        panel.setAlpha(1f);
         panel.loadUrl(PAGE);
         wm.addView(panel, panelLp);
+        toast("Đã mở cửa sổ chat");
     }
 
     // Đặt cửa sổ chat cạnh bong bóng, không để ra ngoài màn hình
@@ -175,6 +182,10 @@ public class FloatingService extends Service {
         panelLp.x = x;
         panelLp.y = y;
         wm.updateViewLayout(panel, panelLp);
+    }
+
+    private void toast(String msg) {
+        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_LONG).show());
     }
 
     private void closePanel() {
