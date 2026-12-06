@@ -1,6 +1,10 @@
 package com.example.geminichat;
 
 import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.util.Log;
+import android.view.ContextThemeWrapper;
 import android.app.Service;
 import android.content.Intent;
 import android.graphics.Color;
@@ -76,10 +80,10 @@ public class FloatingService extends Service {
         bg.setStroke(dp(1), Color.parseColor("#2a2f3a"));
         bubble.setBackground(bg);
         bubble.setImageResource(R.drawable.ic_gemini);
-        bubble.setPadding(dp(14), dp(14), dp(14), dp(14));
+        bubble.setPadding(dp(8), dp(8), dp(8), dp(8));
 
         bubbleLp = new WindowManager.LayoutParams(
-                dp(56), dp(56), overlayType(),
+                dp(36), dp(36), overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         bubbleLp.gravity = Gravity.TOP | Gravity.START;
@@ -120,7 +124,19 @@ public class FloatingService extends Service {
             closePanel();
             return;
         }
-        panel = new WebView(this);
+        try {
+            openPanel();
+        } catch (Throwable t) {
+            Log.e("FloatingService", "Không mở được cửa sổ chat nổi", t);
+            closePanel();
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void openPanel() {
+        // WebView trong Service cần context có theme, nếu không sẽ crash
+        Context ctx = new ContextThemeWrapper(this, android.R.style.Theme_Material_NoActionBar);
+        panel = new WebView(ctx);
         WebSettings s = panel.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -135,7 +151,6 @@ public class FloatingService extends Service {
         bg.setColor(Color.parseColor("#0f1115"));
         bg.setStroke(dp(1), Color.parseColor("#2a2f3a"));
         panel.setBackground(bg);
-        panel.setClipToOutline(true);
 
         panelLp = new WindowManager.LayoutParams(
                 dp(320), dp(460), overlayType(),
@@ -154,7 +169,7 @@ public class FloatingService extends Service {
         if (panel == null) return;
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        int x = bubbleLp.x + dp(64);
+        int x = bubbleLp.x + dp(44);
         if (x + dp(320) > screenW) x = Math.max(0, bubbleLp.x - dp(320) - dp(8));
         int y = Math.min(Math.max(0, bubbleLp.y), Math.max(0, screenH - dp(460)));
         panelLp.x = x;
@@ -165,7 +180,7 @@ public class FloatingService extends Service {
     private void closePanel() {
         if (panel == null) return;
         try { wm.removeView(panel); } catch (Exception ignored) { }
-        panel.destroy();
+        try { panel.destroy(); } catch (Exception ignored) { }
         panel = null;
     }
 
