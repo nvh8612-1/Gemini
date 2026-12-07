@@ -69,9 +69,18 @@
   .copybtn { background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:6px; padding:3px 10px; font-size:12px; }
   .copybtn:active { opacity:.7; }
   .codebox pre { margin:0; padding:10px; overflow-x:auto; font:13px/1.5 ui-monospace,Menlo,Consolas,monospace; color:#d7dae0; white-space:pre; }
-  body.float #menuBtn, body.float #drawer, body.float #overlay { display:none; }
-  body.float header { padding:8px 10px; }
-  body.float header h1 { font-size:15px; }
+  .float-only { display:none; }
+  body.float #menuBtn, body.float #drawer, body.float #overlay, body.float #settingsBtn, body.float #status { display:none !important; }
+  body.float .float-only { display:inline-block; }
+  body.float { background:#14171d; }
+  body.float header { background:transparent; border-bottom:1px solid var(--line); padding:10px 12px; }
+  body.float header h1 { font-size:17px; text-align:left; font-weight:600; }
+  body.float .back-btn { font-size:14px; padding:6px 8px; color:var(--text); }
+  body.float .composer { background:transparent; border-top:none; padding:8px 12px 12px; }
+  body.float .composer textarea { border-radius:24px; padding:12px 16px; background:var(--panel2); }
+  body.float .send { width:44px; height:44px; padding:0; border-radius:50%; background:#8b6cff; font-size:0; display:flex; align-items:center; justify-content:center; }
+  body.float .send::before { content:'➤'; font-size:18px; color:#fff; }
+  body.float #chat { padding:12px; }
 </style>
 </head>
 <body>
@@ -79,7 +88,8 @@
 
 <header>
   <button class="icon-btn" id="menuBtn" aria-label="Menu">☰</button>
-  <h1>Gemini Chat</h1>
+  <button class="icon-btn back-btn float-only" id="backBtn">‹ Quay lại</button>
+  <h1 id="title">Gemini Chat</h1>
   <button class="icon-btn" id="settingsBtn" aria-label="Cài đặt">⚙</button>
 </header>
 
@@ -88,7 +98,7 @@
 <div id="chat"></div>
 
 <div class="composer">
-  <textarea id="input" rows="1" placeholder="Nhập tin nhắn..."></textarea>
+  <textarea id="input" rows="1" placeholder="Hỏi Gemini..."></textarea>
   <button class="send" id="sendBtn">Gửi</button>
 </div>
 
@@ -576,6 +586,10 @@
   renderPrompts();
   renderKeys();
   subscribeRealtime();
+  if (document.body.classList.contains('float')) {
+    $('title').textContent = 'Gemini';
+    $('backBtn').onclick = () => { if (window.Android && Android.close) Android.close(); };
+  }
 })();
 </script>
 </body>

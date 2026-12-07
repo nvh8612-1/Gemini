@@ -19,6 +19,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -155,6 +156,7 @@ public class FloatingService extends Service {
         bg.setColor(Color.parseColor("#0f1115"));
         bg.setStroke(dp(1), Color.parseColor("#2a2f3a"));
         panel.setBackground(bg);
+        panel.addJavascriptInterface(new PanelBridge(), "Android");
 
         panelLp = new WindowManager.LayoutParams(
                 dp(320), dp(460), overlayType(),
@@ -181,7 +183,16 @@ public class FloatingService extends Service {
         int y = Math.min(Math.max(0, bubbleLp.y), Math.max(0, screenH - dp(460)));
         panelLp.x = x;
         panelLp.y = y;
-        wm.updateViewLayout(panel, panelLp);
+        // Chỉ cập nhật vị trí khi cửa sổ đã được gắn; gọi khi chưa gắn sẽ gây lỗi và không mở được chat
+        if (panel.isAttachedToWindow()) wm.updateViewLayout(panel, panelLp);
+    }
+
+    // Cầu nối để nút "‹ Quay lại" trong cửa sổ nổi thu gọn lại thành bong bóng
+    private class PanelBridge {
+        @JavascriptInterface
+        public void close() {
+            new Handler(Looper.getMainLooper()).post(FloatingService.this::closePanel);
+        }
     }
 
     private void toast(String msg) {
