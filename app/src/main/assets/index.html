@@ -83,6 +83,15 @@
   body.float .send::before { content:'➤'; font-size:18px; color:#fff; }
   body.float #chat { padding:12px; }
   body.float #attachBtn { display:none; }
+  #progress { height:3px; position:relative; overflow:hidden; opacity:0; transition:opacity .3s; background:var(--line); }
+  #progress.on { opacity:1; }
+  #progress .bar { height:100%; width:0; background:linear-gradient(90deg,#4f8cff,#8b6cff,#ff7ab6); box-shadow:0 0 8px rgba(139,108,255,.6); transition:width .3s ease; border-radius:0 3px 3px 0; position:absolute; left:0; top:0; }
+  #progress.indet .bar { width:40% !important; animation:slide 1.2s ease-in-out infinite; }
+  @keyframes slide { 0% { left:-40%; } 100% { left:100%; } }
+  .dots i { display:inline-block; width:5px; height:5px; margin:0 2px; border-radius:50%; background:var(--muted); animation:blink 1.2s infinite both; }
+  .dots i:nth-child(2) { animation-delay:.2s; }
+  .dots i:nth-child(3) { animation-delay:.4s; }
+  @keyframes blink { 0%,80%,100% { opacity:.2; transform:translateY(0); } 40% { opacity:1; transform:translateY(-3px); } }
 </style>
 </head>
 <body>
@@ -95,6 +104,7 @@
   <button class="icon-btn" id="settingsBtn" aria-label="Cài đặt">⚙</button>
 </header>
 
+<div id="progress"><div class="bar"></div></div>
 <div id="status" class="status"></div>
 
 <div id="chat"></div>
@@ -153,6 +163,16 @@
     </div>
 
     <div class="card">
+      <div class="label">Bộ nhớ (AI tự ghi nhớ)</div>
+      <div class="hint">AI tự rút ra những thông tin quan trọng từ cuộc trò chuyện. Bạn có thể sửa hoặc xóa, mỗi dòng một mục.</div>
+      <textarea id="memInput" rows="6" placeholder="Chưa có thông tin nào"></textarea>
+      <div class="row">
+        <button class="small-btn primary" id="saveMem">Lưu bộ nhớ</button>
+        <button class="small-btn danger" id="clearMem">Xóa bộ nhớ</button>
+      </div>
+    </div>
+
+    <div class="card">
       <div class="label">Prompt (hướng dẫn cho AI)</div>
       <div class="hint">Bấm tên prompt để xem nội dung và sửa. Bấm "Dùng" để áp dụng cho cuộc trò chuyện.</div>
       <div id="promptList" style="display:flex;flex-direction:column;gap:8px;"></div>
@@ -175,7 +195,8 @@
   const STORE_KEY = 'gc_state_v1';
   const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
   const MAX_HISTORY = 30;
-  const MAX_SYNC = 60; // chỉ đẩy 60 tin nhắn gần nhất lên Supabase để tránh dòng quá lớn
+  const MAX_MESSAGES = 80; // chỉ giữ 80 tin nhắn mới nhất, tự xóa tin cũ
+  const MAX_SYNC = 80; // chỉ đẩy 60 tin nhắn gần nhất lên Supabase để tránh dòng quá lớn
 
   const $ = (id) => document.getElementById(id);
   const chat = $('chat'), input = $('input'), sendBtn = $('sendBtn'), statusEl = $('status');
@@ -230,6 +251,7 @@
       prompts: [{ id: 'p1', name: 'Trợ lý tiếng Việt', text: 'Bạn là trợ lý AI thân thiện. Luôn trả lời bằng tiếng Việt, rõ ràng và ngắn gọn.' }],
       activePromptId: 'p1',
       syncId: 'main',
+      memory: [],
       chain: 'gemini-3.5-flash-lite,gemini-3.5-flash,gemini-2.5-flash',
       messages: []
     };
@@ -240,7 +262,10 @@
       return Object.assign(defaults(), d || {});
     } catch (e) { return defaults(); }
   }
-  function save() { localStorage.setItem(STORE_KEY, JSON.stringify(S)); }
+  function save() {
+    if (S.messages.length > MAX_MESSAGES) S.messages = S.messages.slice(-MAX_MESSAGES);
+    localStorage.setItem(STORE_KEY, JSON.stringify(S));
+  }
 
   function activePrompt() { return S.prompts.find(p => p.id === S.activePromptId) || null; }
 
@@ -410,9 +435,30 @@
 
   function setStatus(t) { statusEl.textContent = t || ''; }
 
+  // ---------- Thanh tiến độ ----------
+  function progressStart() {
+    const p = $('progress');
+    p.classList.add('on', 'indet');
+  }
+  function progressSet(pct) {
+    const p = $('progress');
+    p.classList.remove('indet');
+    p.classList.add('on');
+    p.querySelector('.bar').style.width = Math.max(0, Math.min(100, pct)) + '%';
+  }
+  function progressDone() {
+    const p = $('progress');
+    p.classList.remove('indet');
+    p.querySelector('.bar').style.width = '100%';
+    setTimeout(() => {
+      p.classList.remove('on');
+      p.querySelector('.bar').style.width = '0';
+    }, 400);
+  }
+
   // ---------- Drawer / settings ----------
   function openDrawer(v) { $('drawer').classList.toggle('show', v); $('overlay').classList.toggle('show', v); }
-  function openSettings() { openDrawer(false); renderKeys(); renderPrompts(); $('settings').classList.add('show'); }
+  function openSettings() { openDrawer(false); renderKeys(); renderPrompts(); renderMemory(); $('settings').classList.add('show'); }
   function closeSettings() { $('settings').classList.remove('show'); renderDrawer(); renderChat(); }
 
   $('menuBtn').onclick = () => openDrawer(true);
@@ -420,12 +466,14 @@
   $('settingsBtn').onclick = openSettings;
   $('drawerSettings').onclick = openSettings;
   $('exportBtn').onclick = exportChat;
-  $('syncBtn').onclick = async () => { openDrawer(false); await pullSync(); subscribeRealtime(); };
+  $('syncBtn').onclick = async () => { openDrawer(false); progressStart(); await pullSync(); progressDone(); subscribeRealtime(); };
   $('saveSyncBtn').onclick = async () => {
     openDrawer(false);
     if (!sb) { setStatus('Không tải được thư viện Supabase (cần Internet).'); return; }
+    progressStart();
     setStatus('Đang lưu lên Supabase...');
     const { error } = await sb.from('chats').upsert({ id: S.syncId, messages: S.messages.slice(-MAX_SYNC), updated_at: new Date().toISOString() });
+    progressDone();
     setStatus(error ? 'Lỗi lưu Supabase: ' + error.message : 'Đã lưu ' + S.messages.length + ' tin nhắn lên Supabase');
   };
   $('closeSettings').onclick = closeSettings;
@@ -503,33 +551,68 @@
   }
   function cut(t) { return t.length > MAX_TEXT ? t.slice(0, MAX_TEXT) + '\n...(đã cắt bớt vì file quá lớn)' : t; }
 
+  // Các định dạng là file nén zip bên trong (đọc được văn bản bên trong)
+  const ZIP_EXTS = ['zip', 'jar', 'apk', 'aar', 'war', 'ear', 'smod', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'];
+  const IMAGE_MIME = { pdf: 'application/pdf', png: 'image/png', gif: 'image/gif', webp: 'image/webp', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
+
+  function printableStrings(bytes) {
+    const out = [];
+    let cur = '';
+    for (let i = 0; i < bytes.length; i++) {
+      const c = bytes[i];
+      if (c >= 32 && c < 127) { cur += String.fromCharCode(c); }
+      else { if (cur.length >= 4) out.push(cur); cur = ''; }
+    }
+    if (cur.length >= 4) out.push(cur);
+    return out.join('\n');
+  }
+
+  async function readZipText(name, buf) {
+    if (!window.JSZip) throw new Error('chưa tải được JSZip (cần Internet)');
+    const zip = await JSZip.loadAsync(buf);
+    let out = '';
+    const allNames = Object.keys(zip.files);
+    for (let k = 0; k < allNames.length; k++) {
+      const n = allNames[k];
+      progressSet((k + 1) / allNames.length * 100);
+      const entry = zip.files[n];
+      if (entry.dir) continue;
+      const bytes = await entry.async('uint8array');
+      if (!isTextBytes(bytes)) {
+        // File .class (bytecode): lấy các chuỗi ký tự đọc được (tên class, hàm, hằng số)
+        if (/\.class$/i.test(n)) {
+          out += '=== ' + n + ' (chuỗi trích từ file bytecode) ===\n' + printableStrings(bytes) + '\n\n';
+        } else {
+          out += '=== ' + n + ' (file nhị phân, bỏ qua) ===\n\n';
+        }
+        continue;
+      }
+      out += '=== ' + n + ' ===\n' + new TextDecoder('utf-8').decode(bytes) + '\n\n';
+      if (out.length > MAX_TEXT) break;
+    }
+    return { name, text: cut(out) };
+  }
+
   async function readAttachment(f) {
     const name = f.name;
     const ext = (name.split('.').pop() || '').toLowerCase();
 
-    if (ext === 'zip') {
-      if (!window.JSZip) throw new Error('chưa tải được JSZip (cần Internet)');
-      const zip = await JSZip.loadAsync(await f.arrayBuffer());
-      let out = '';
-      for (const n of Object.keys(zip.files)) {
-        const entry = zip.files[n];
-        if (entry.dir) continue;
-        const bytes = await entry.async('uint8array');
-        if (!isTextBytes(bytes)) { out += '=== ' + n + ' (không phải file văn bản, bỏ qua) ===\n\n'; continue; }
-        out += '=== ' + n + ' ===\n' + new TextDecoder('utf-8').decode(bytes) + '\n\n';
-        if (out.length > MAX_TEXT) break;
-      }
-      return { name, text: cut(out) };
-    }
-
-    const mimes = { pdf: 'application/pdf', png: 'image/png', gif: 'image/gif', webp: 'image/webp', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
-    if (mimes[ext]) {
+    if (IMAGE_MIME[ext]) {
       if (f.size > MAX_INLINE) throw new Error('file quá lớn (tối đa 15MB)');
-      return { name, inline: { mimeType: mimes[ext], data: toBase64(await f.arrayBuffer()) } };
+      return { name, inline: { mimeType: IMAGE_MIME[ext], data: toBase64(await f.arrayBuffer()) } };
     }
 
     const buf = await f.arrayBuffer();
-    if (!isTextBytes(new Uint8Array(buf))) throw new Error('định dạng này chưa hỗ trợ');
+    const bytes = new Uint8Array(buf);
+    const isZipMagic = bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4B; // "PK"
+
+    if (ZIP_EXTS.includes(ext) || isZipMagic) {
+      return readZipText(name, buf);
+    }
+
+    if (!isTextBytes(bytes)) {
+      throw new Error('file nhị phân (' + (ext || 'không đuôi') + ') chưa hỗ trợ. Hãy cho biết file này từ app nào để mình thêm.');
+    }
     return { name, text: cut(new TextDecoder('utf-8').decode(buf)) };
   }
 
@@ -540,10 +623,13 @@
     if (!f) return;
     try {
       setStatus('Đang đọc file ' + f.name + '...');
+      progressStart();
       pendingFile = await readAttachment(f);
+      progressDone();
       setStatus('Đã đính kèm: ' + f.name + ' (nhập câu hỏi rồi nhấn Gửi)');
     } catch (err) {
       pendingFile = null;
+      progressDone();
       setStatus('Không đọc được file: ' + err.message);
     }
   };
@@ -622,6 +708,56 @@
     saveFileDownload(name, data, mime);
   }
 
+  // ---------- Bộ nhớ tự động ----------
+  function renderMemory() { $('memInput').value = (S.memory || []).join('\n'); }
+  $('saveMem').onclick = () => {
+    S.memory = $('memInput').value.split('\n').map(x => x.trim()).filter(Boolean).slice(-50);
+    save(); renderMemory(); setStatus('Đã lưu bộ nhớ (' + S.memory.length + ' mục)');
+  };
+  $('clearMem').onclick = () => { S.memory = []; save(); renderMemory(); setStatus('Đã xóa bộ nhớ'); };
+
+  // Gọi Gemini đơn giản (không lịch sử), dùng để rút trích bộ nhớ
+  async function callGeminiSimple(prompt) {
+    const keys = S.keys;
+    if (!keys.length) throw new Error('no key');
+    const model = S.model || DEFAULT_MODEL;
+    const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }] };
+    for (let i = 0; i < keys.length; i++) {
+      const idx = (S.keyIndex + i) % keys.length;
+      const res = await fetch(endpoint(model, keys[idx]), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      if (res.ok) {
+        const d = await res.json();
+        return ((d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [])
+          .map(p => p.text || '').join('');
+      }
+    }
+    throw new Error('no key ok');
+  }
+
+  // Sau mỗi lượt trò chuyện, AI tự rút ra thông tin đáng nhớ và gộp vào bộ nhớ
+  async function learnMemory(userText, reply) {
+    try {
+      const prompt = 'Trích các thông tin ổn định, hữu ích lâu dài về người dùng từ đoạn hội thoại dưới đây '
+        + '(tên, sở thích, mục tiêu, dự án đang làm, cách họ muốn được trả lời). Bỏ qua thông tin tạm thời. '
+        + 'Chỉ trả về một mảng JSON các chuỗi ngắn bằng tiếng Việt, ví dụ ["Tên là An","Đang làm app Android"]. '
+        + 'Nếu không có gì đáng nhớ, trả về []. Không thêm chữ nào khác.\n\nNgười dùng: ' + userText + '\nTrợ lý: ' + reply;
+      const text = await callGeminiSimple(prompt);
+      const m = text.match(/\[[\s\S]*\]/);
+      if (!m) return;
+      const arr = JSON.parse(m[0]).filter(x => typeof x === 'string' && x.trim());
+      if (!arr.length) return;
+      const mem = (S.memory || []).slice();
+      arr.forEach(x => {
+        const t = x.trim();
+        if (!mem.some(y => y.toLowerCase() === t.toLowerCase())) mem.push(t);
+      });
+      S.memory = mem.slice(-50);
+      save(); renderMemory();
+    } catch (e) { /* bỏ qua lỗi, không làm gián đoạn chat */ }
+  }
+
   // ---------- Gemini call with key rotation ----------
   function endpoint(model, key) {
     return 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
@@ -644,7 +780,9 @@
     });
     const body = { contents: history };
     const p = activePrompt();
-    if (p) body.systemInstruction = { parts: [{ text: p.text }] };
+    let sysText = p ? p.text : '';
+    if (S.memory && S.memory.length) sysText += '\n\nThông tin đã ghi nhớ về người dùng:\n- ' + S.memory.join('\n- ');
+    if (sysText.trim()) body.systemInstruction = { parts: [{ text: sysText }] };
 
     const first = S.model || DEFAULT_MODEL;
     const chain = (S.chain || '').split(',').map(x => x.trim()).filter(Boolean);
@@ -720,9 +858,10 @@
     save(); renderChat();
 
     busy = true; sendBtn.disabled = true;
+    progressStart();
     const typing = document.createElement('div');
     typing.className = 'typing';
-    typing.textContent = 'Gemini đang trả lời...';
+    typing.innerHTML = 'Gemini đang trả lời <span class="dots"><i></i><i></i><i></i></span>';
     chat.appendChild(typing);
     chat.scrollTop = chat.scrollHeight;
 
@@ -730,12 +869,14 @@
       const reply = await askGemini(att);
       S.messages.push({ role: 'model', text: reply });
       pushSync();
+      learnMemory(finalText, reply);
     } catch (e) {
       S.messages.push({ role: 'model', text: e.message, error: true });
       setStatus('');
     }
     save();
     busy = false; sendBtn.disabled = false;
+    progressDone();
     renderChat();
   }
 
@@ -755,6 +896,7 @@
   renderDrawer();
   renderPrompts();
   renderKeys();
+  renderMemory();
   subscribeRealtime();
   if (document.body.classList.contains('float')) {
     $('title').textContent = 'Gemini';
