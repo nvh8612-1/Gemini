@@ -1,6 +1,12 @@
 package com.example.geminichat;
 
 import android.annotation.SuppressLint;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.pm.ServiceInfo;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.ServiceCompat;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.util.Log;
@@ -59,10 +65,29 @@ public class FloatingService extends Service {
     public void onCreate() {
         super.onCreate();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        startAsForeground();
         loader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
         addBubble();
+    }
+
+    // Chạy dạng foreground service có thông báo cố định, để hệ thống (kể cả HiOS) không tắt bong bóng
+    private void startAsForeground() {
+        String channelId = "gemini_bubble";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel ch = new NotificationChannel(channelId, "Bong bóng Gemini", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(ch);
+        }
+        Notification n = new NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(R.drawable.ic_gemini)
+                .setContentTitle("Gemini Chat")
+                .setContentText("Bong bóng đang hoạt động")
+                .setOngoing(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build();
+        ServiceCompat.startForeground(this, 1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
     }
 
     @Override

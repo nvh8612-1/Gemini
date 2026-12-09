@@ -69,6 +69,7 @@
   .copybtn { background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:6px; padding:3px 10px; font-size:12px; }
   .copybtn:active { opacity:.7; }
   .codebox pre { margin:0; padding:10px; overflow-x:auto; font:13px/1.5 ui-monospace,Menlo,Consolas,monospace; color:#d7dae0; white-space:pre; }
+  select.btn { color:var(--text); }
   .float-only { display:none; }
   body.float #menuBtn, body.float #drawer, body.float #overlay, body.float #settingsBtn, body.float #status { display:none !important; }
   body.float .float-only { display:inline-block; }
@@ -81,6 +82,7 @@
   body.float .send { width:44px; height:44px; padding:0; border-radius:50%; background:#8b6cff; font-size:0; display:flex; align-items:center; justify-content:center; }
   body.float .send::before { content:'➤'; font-size:18px; color:#fff; }
   body.float #chat { padding:12px; }
+  body.float #attachBtn { display:none; }
 </style>
 </head>
 <body>
@@ -98,6 +100,8 @@
 <div id="chat"></div>
 
 <div class="composer">
+  <button class="icon-btn" id="attachBtn" aria-label="Đính kèm">📎</button>
+  <input type="file" id="fileInput" hidden>
   <textarea id="input" rows="1" placeholder="Hỏi Gemini..."></textarea>
   <button class="send" id="sendBtn">Gửi</button>
 </div>
@@ -111,6 +115,14 @@
   <div id="drawerPrompts" style="display:flex;flex-direction:column;gap:8px;"></div>
   <button class="btn primary" id="syncBtn">☁ Lấy dữ liệu trò chuyện Supabase</button>
   <button class="btn" id="saveSyncBtn">☁ Lưu dữ liệu lên Supabase</button>
+  <select class="btn" id="exportFormat">
+    <option value="json">Định dạng: JSON</option>
+    <option value="txt">Định dạng: TXT</option>
+    <option value="md">Định dạng: Markdown (.md)</option>
+  </select>
+  <button class="btn" id="exportBtn">💾 Lưu cuộc trò chuyện (Download)</button>
+  <button class="btn" id="loadBtn">📂 Lấy dữ liệu từ file JSON</button>
+  <input type="file" id="loadInput" accept="application/json,.json" hidden>
   <button class="btn" id="drawerSettings">⚙ Cài đặt API & Prompt</button>
 </aside>
 
@@ -157,11 +169,13 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 (function () {
   const STORE_KEY = 'gc_state_v1';
   const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
   const MAX_HISTORY = 30;
+  const MAX_SYNC = 60; // chỉ đẩy 60 tin nhắn gần nhất lên Supabase để tránh dòng quá lớn
 
   const $ = (id) => document.getElementById(id);
   const chat = $('chat'), input = $('input'), sendBtn = $('sendBtn'), statusEl = $('status');
@@ -169,6 +183,7 @@
   let S = load();
   let editingPromptId = null;
   let busy = false;
+  let pendingFile = null;
 
   // ---------- Supabase sync (ghi đè + realtime) ----------
   const SB_URL = 'https://cjgtwzuwvcoddafyuady.supabase.co';
@@ -190,7 +205,7 @@
 
   async function pushSync() {
     if (!sb) return;
-    const { error } = await sb.from('chats').upsert({ id: S.syncId, messages: S.messages, updated_at: new Date().toISOString() });
+    const { error } = await sb.from('chats').upsert({ id: S.syncId, messages: S.messages.slice(-MAX_SYNC), updated_at: new Date().toISOString() });
     if (error) setStatus('Không đồng bộ được: ' + error.message);
   }
 
@@ -300,7 +315,14 @@
     btn.className = 'copybtn';
     btn.textContent = 'Copy';
     btn.onclick = () => copyText(code, btn);
-    head.append(label, btn);
+    const saveBtn = document.createElement('button');
+    saveBtn.className = 'copybtn';
+    saveBtn.textContent = 'Lưu file';
+    saveBtn.onclick = () => {
+      const ext = extFor(lang);
+      saveFileDownload('code-' + Date.now() + '.' + ext, code, mimeFor(ext));
+    };
+    head.append(label, btn, saveBtn);
     const pre = document.createElement('pre');
     const c = document.createElement('code');
     c.textContent = code;
@@ -397,12 +419,13 @@
   $('overlay').onclick = () => openDrawer(false);
   $('settingsBtn').onclick = openSettings;
   $('drawerSettings').onclick = openSettings;
+  $('exportBtn').onclick = exportChat;
   $('syncBtn').onclick = async () => { openDrawer(false); await pullSync(); subscribeRealtime(); };
   $('saveSyncBtn').onclick = async () => {
     openDrawer(false);
     if (!sb) { setStatus('Không tải được thư viện Supabase (cần Internet).'); return; }
     setStatus('Đang lưu lên Supabase...');
-    const { error } = await sb.from('chats').upsert({ id: S.syncId, messages: S.messages, updated_at: new Date().toISOString() });
+    const { error } = await sb.from('chats').upsert({ id: S.syncId, messages: S.messages.slice(-MAX_SYNC), updated_at: new Date().toISOString() });
     setStatus(error ? 'Lỗi lưu Supabase: ' + error.message : 'Đã lưu ' + S.messages.length + ' tin nhắn lên Supabase');
   };
   $('closeSettings').onclick = closeSettings;
@@ -461,6 +484,144 @@
     save(); renderPrompts(); renderDrawer();
   }
 
+  // ---------- Đính kèm file (txt/code, zip, pdf, ảnh) ----------
+  const MAX_TEXT = 300000;
+  const MAX_INLINE = 15 * 1024 * 1024;
+
+  function isTextBytes(bytes) {
+    const n = Math.min(bytes.length, 8000);
+    for (let i = 0; i < n; i++) if (bytes[i] === 0) return false;
+    return true;
+  }
+  function toBase64(buf) {
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
+  function cut(t) { return t.length > MAX_TEXT ? t.slice(0, MAX_TEXT) + '\n...(đã cắt bớt vì file quá lớn)' : t; }
+
+  async function readAttachment(f) {
+    const name = f.name;
+    const ext = (name.split('.').pop() || '').toLowerCase();
+
+    if (ext === 'zip') {
+      if (!window.JSZip) throw new Error('chưa tải được JSZip (cần Internet)');
+      const zip = await JSZip.loadAsync(await f.arrayBuffer());
+      let out = '';
+      for (const n of Object.keys(zip.files)) {
+        const entry = zip.files[n];
+        if (entry.dir) continue;
+        const bytes = await entry.async('uint8array');
+        if (!isTextBytes(bytes)) { out += '=== ' + n + ' (không phải file văn bản, bỏ qua) ===\n\n'; continue; }
+        out += '=== ' + n + ' ===\n' + new TextDecoder('utf-8').decode(bytes) + '\n\n';
+        if (out.length > MAX_TEXT) break;
+      }
+      return { name, text: cut(out) };
+    }
+
+    const mimes = { pdf: 'application/pdf', png: 'image/png', gif: 'image/gif', webp: 'image/webp', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
+    if (mimes[ext]) {
+      if (f.size > MAX_INLINE) throw new Error('file quá lớn (tối đa 15MB)');
+      return { name, inline: { mimeType: mimes[ext], data: toBase64(await f.arrayBuffer()) } };
+    }
+
+    const buf = await f.arrayBuffer();
+    if (!isTextBytes(new Uint8Array(buf))) throw new Error('định dạng này chưa hỗ trợ');
+    return { name, text: cut(new TextDecoder('utf-8').decode(buf)) };
+  }
+
+  $('attachBtn').onclick = () => $('fileInput').click();
+  $('fileInput').onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      setStatus('Đang đọc file ' + f.name + '...');
+      pendingFile = await readAttachment(f);
+      setStatus('Đã đính kèm: ' + f.name + ' (nhập câu hỏi rồi nhấn Gửi)');
+    } catch (err) {
+      pendingFile = null;
+      setStatus('Không đọc được file: ' + err.message);
+    }
+  };
+
+  // ---------- Lấy dữ liệu từ file JSON đã lưu ----------
+  $('loadBtn').onclick = () => { openDrawer(false); $('loadInput').click(); };
+  $('loadInput').onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const obj = JSON.parse(await f.text());
+      const arr = Array.isArray(obj) ? obj : (obj && Array.isArray(obj.messages) ? obj.messages : null);
+      if (!arr) throw new Error('file không có danh sách tin nhắn');
+      const msgs = arr
+        .filter(m => m && typeof m.text === 'string')
+        .map(m => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text, error: !!m.error }));
+      S.messages = msgs;
+      save(); renderChat();
+      setStatus('Đã tải ' + msgs.length + ' tin nhắn từ file ' + f.name);
+    } catch (err) {
+      setStatus('Không đọc được file: ' + err.message);
+    }
+  };
+
+  // ---------- Xuất lịch sử ra file JSON ----------
+  const EXT_MAP = {
+    python: 'py', py: 'py', javascript: 'js', js: 'js', typescript: 'ts', ts: 'ts',
+    html: 'html', htm: 'html', css: 'css', java: 'java', kotlin: 'kt', kt: 'kt',
+    json: 'json', xml: 'xml', sql: 'sql', bash: 'sh', sh: 'sh', shell: 'sh',
+    c: 'c', cpp: 'cpp', 'c++': 'cpp', csharp: 'cs', cs: 'cs', go: 'go', rust: 'rs',
+    php: 'php', ruby: 'rb', dart: 'dart', yaml: 'yml', yml: 'yml', markdown: 'md', md: 'md'
+  };
+  function extFor(lang) {
+    const k = (lang || '').toLowerCase().trim();
+    return EXT_MAP[k] || (k && /^[a-z0-9+]+$/.test(k) ? k : 'txt');
+  }
+  function mimeFor(ext) {
+    if (ext === 'html' || ext === 'htm') return 'text/html';
+    if (ext === 'json') return 'application/json';
+    return 'text/plain';
+  }
+
+  // Lưu file: dùng cầu nối Android nếu có, nếu không thì tải xuống bằng trình duyệt
+  function saveFileDownload(name, content, mime) {
+    if (window.Android && Android.saveFile) {
+      const result = Android.saveFile(name, content, mime);
+      setStatus(result.indexOf('Lỗi') === 0 ? result : 'Đã lưu file: ' + result);
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([content], { type: mime }));
+      a.download = name;
+      a.click();
+      setStatus('Đã lưu file ' + name);
+    }
+  }
+
+  // Xuất toàn bộ cuộc trò chuyện theo định dạng đã chọn
+  function exportChat() {
+    openDrawer(false);
+    const fmt = $('exportFormat').value;
+    let name, data, mime;
+    if (fmt === 'txt') {
+      name = 'gemini-chat-save.txt';
+      data = S.messages.map(m => (m.role === 'user' ? 'Bạn: ' : 'Gemini: ') + m.text).join('\n\n');
+      mime = 'text/plain';
+    } else if (fmt === 'md') {
+      name = 'gemini-chat-save.md';
+      data = S.messages.map(m => '## ' + (m.role === 'user' ? 'Bạn' : 'Gemini') + '\n\n' + m.text).join('\n\n');
+      mime = 'text/markdown';
+    } else {
+      name = 'gemini-chat-save.json';
+      data = JSON.stringify({ exportedAt: new Date().toISOString(), messages: S.messages }, null, 2);
+      mime = 'application/json';
+    }
+    saveFileDownload(name, data, mime);
+  }
+
   // ---------- Gemini call with key rotation ----------
   function endpoint(model, key) {
     return 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
@@ -469,12 +630,18 @@
   // Chuỗi model dự phòng: model lỗi/hết quota thì tự chuyển sang model tiếp theo
   const MODEL_CHAIN = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
 
-  async function askGemini() {
+  async function askGemini(att) {
     const keys = S.keys;
-    const history = S.messages.slice(-MAX_HISTORY).map(m => ({
-      role: m.role === 'user' ? 'user' : 'model',
-      parts: [{ text: m.text }]
-    }));
+    const recent = S.messages.slice(-MAX_HISTORY);
+    const history = recent.map((m, i) => {
+      const parts = [{ text: m.text }];
+      if (att && i === recent.length - 1) {
+        const pre = att.text ? 'Nội dung file "' + att.name + '":\n' + att.text + '\n\n' : '';
+        parts[0] = { text: pre + m.text };
+        if (att.inline) parts.push({ inlineData: att.inline });
+      }
+      return { role: m.role === 'user' ? 'user' : 'model', parts };
+    });
     const body = { contents: history };
     const p = activePrompt();
     if (p) body.systemInstruction = { parts: [{ text: p.text }] };
@@ -538,15 +705,18 @@
   async function send() {
     if (busy) return;
     const text = input.value.trim();
-    if (!text) return;
+    if (!text && !pendingFile) return;
     if (!S.keys.length) {
       setStatus('Chưa có API key. Vào Cài đặt để nhập key.');
       openSettings();
       return;
     }
 
+    const att = pendingFile;
+    pendingFile = null;
+    const finalText = text || 'Hãy đọc file đính kèm và trả lời.';
     input.value = ''; autoGrow();
-    S.messages.push({ role: 'user', text });
+    S.messages.push({ role: 'user', text: att ? finalText + '\n📎 ' + att.name : finalText });
     save(); renderChat();
 
     busy = true; sendBtn.disabled = true;
@@ -557,7 +727,7 @@
     chat.scrollTop = chat.scrollHeight;
 
     try {
-      const reply = await askGemini();
+      const reply = await askGemini(att);
       S.messages.push({ role: 'model', text: reply });
       pushSync();
     } catch (e) {
