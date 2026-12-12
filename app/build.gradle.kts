@@ -10,25 +10,13 @@ android {
         applicationId = "com.example.geminichat"
         minSdk = 24
         targetSdk = 34
-        // Mỗi lần build tăng số phiên bản theo số lần chạy GitHub Actions, để cài đè được
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.0.$versionCode"
-    }
-
-    // Ký APK bằng khóa cố định (lấy từ GitHub Secrets). Cùng khóa thì cài đè được, không cần gỡ app.
-    signingConfigs {
-        create("release") {
-            storeFile = file(System.getenv("KEYSTORE_PATH") ?: "release.jks")
-            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-            keyAlias = System.getenv("KEY_ALIAS") ?: ""
-            keyPassword = System.getenv("KEY_PASSWORD") ?: ""
-        }
+        versionCode = 1
+        versionName = "1.0"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
         }
     }
 
