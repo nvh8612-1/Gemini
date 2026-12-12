@@ -677,7 +677,6 @@
   // ---------- Đính kèm file (txt/code, zip, pdf, ảnh) ----------
   const MAX_TEXT = 300000;
   const MAX_INLINE = 4 * 1024 * 1024;
-  const MAX_FILE = 20 * 1024 * 1024;
 
   function isTextBytes(bytes) {
     const n = Math.min(bytes.length, 8000);
@@ -697,22 +696,35 @@
   // Các định dạng là file nén zip bên trong (đọc được văn bản bên trong)
   const ZIP_EXTS = ['zip', 'jar', 'apk', 'aar', 'war', 'ear', 'smod', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'];
   const IMAGE_MIME = { pdf: 'application/pdf', png: 'image/png', gif: 'image/gif', webp: 'image/webp', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
+  const TEXT_SAMPLE = 600000; // chỉ đọc tối đa ~600KB văn bản để không tràn RAM
 
-  function printableStrings(bytes) {
-    const out = [];
+  // Trích các chuỗi ký tự đọc được từ dữ liệu nhị phân (giống lệnh strings), đọc theo từng khối 1MB
+  async function stringsFromBlob(blob, cap, onProgress) {
+    let out = '';
     let cur = '';
-    for (let i = 0; i < bytes.length; i++) {
-      const c = bytes[i];
-      if (c >= 32 && c < 127) { cur += String.fromCharCode(c); }
-      else { if (cur.length >= 4) out.push(cur); cur = ''; }
+    const CH = 1 << 20;
+    for (let off = 0; off < blob.size && out.length < cap; off += CH) {
+      const bytes = new Uint8Array(await blob.slice(off, Math.min(blob.size, off + CH)).arrayBuffer());
+      for (let i = 0; i < bytes.length; i++) {
+        const c = bytes[i];
+        if ((c >= 32 && c < 127) || c === 9) {
+          cur += String.fromCharCode(c);
+          if (cur.length >= 300) { out += cur + '\n'; cur = ''; }
+        } else {
+          if (cur.length >= 4) out += cur + '\n';
+          cur = '';
+        }
+      }
+      if (out.length >= cap) break;
+      if (onProgress) onProgress(Math.min(100, (off + CH) / blob.size * 100));
     }
-    if (cur.length >= 4) out.push(cur);
-    return out.join('\n');
+    if (cur.length >= 4) out += cur + '\n';
+    return out.length > cap ? out.slice(0, cap) + '\n...(đã cắt bớt)' : out;
   }
 
-  async function readZipText(name, buf) {
+  async function readZipText(name, blob) {
     if (!window.JSZip) throw new Error('chưa tải được JSZip (cần Internet)');
-    const zip = await JSZip.loadAsync(buf);
+    const zip = await JSZip.loadAsync(blob);
     let out = '';
     const allNames = Object.keys(zip.files);
     for (let k = 0; k < allNames.length; k++) {
@@ -721,24 +733,88 @@
       const entry = zip.files[n];
       if (entry.dir) continue;
       const bytes = await entry.async('uint8array');
-      if (!isTextBytes(bytes)) {
-        // File .class (bytecode): lấy các chuỗi ký tự đọc được (tên class, hàm, hằng số)
-        if (/\.class$/i.test(n)) {
-          out += '=== ' + n + ' (chuỗi trích từ file bytecode) ===\n' + printableStrings(bytes) + '\n\n';
-        } else {
-          out += '=== ' + n + ' (file nhị phân, bỏ qua) ===\n\n';
-        }
-        continue;
+      if (isTextBytes(bytes)) {
+        out += '=== ' + n + ' ===\n' + new TextDecoder('utf-8').decode(bytes) + '\n\n';
+      } else {
+        // File nhị phân trong zip (class, dex, ảnh...): lấy chuỗi ký tự đọc được
+        out += '=== ' + n + ' (chuỗi đọc được trong file nhị phân) ===\n' + printableStrings(bytes).slice(0, 20000) + '\n\n';
       }
-      out += '=== ' + n + ' ===\n' + new TextDecoder('utf-8').decode(bytes) + '\n\n';
       if (out.length > MAX_TEXT) break;
     }
     return { name, text: cut(out) };
   }
 
+  // ---------- Tải file lớn lên Gemini Files API (có thanh tiến trình) ----------
+  const FILES_API_MIN = 20 * 1024 * 1024;   // file lớn hơn mức này sẽ tải lên thay vì đọc vào RAM
+  const FILES_API_MAX = 2 * 1024 * 1024 * 1024; // giới hạn 2GB của Gemini Files API
+
+  function fmtSize(b) {
+    return b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(1) + ' MB';
+  }
+
+  async function uploadToGemini(file, mime, onProgress) {
+    const key = S.keys[S.keyIndex % S.keys.length];
+    if (!key) throw new Error('chưa có API key');
+    // Bước 1: bắt đầu phiên upload
+    const start = await fetch('https://generativelanguage.googleapis.com/upload/v1beta/files?key=' + encodeURIComponent(key), {
+      method: 'POST',
+      headers: {
+        'X-Goog-Upload-Protocol': 'resumable',
+        'X-Goog-Upload-Command': 'start',
+        'X-Goog-Upload-Header-Content-Length': String(file.size),
+        'X-Goog-Upload-Header-Content-Type': mime,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ file: { display_name: file.name } })
+    });
+    if (!start.ok) throw new Error('không bắt đầu được upload (HTTP ' + start.status + ')');
+    const uploadUrl = start.headers.get('X-Goog-Upload-URL');
+    if (!uploadUrl) throw new Error('thiếu địa chỉ upload');
+
+    // Bước 2: gửi dữ liệu. XHR đọc file trực tiếp từ bộ nhớ máy nên không nạp cả file vào RAM
+    const info = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', uploadUrl);
+      xhr.setRequestHeader('X-Goog-Upload-Offset', '0');
+      xhr.setRequestHeader('X-Goog-Upload-Command', 'upload, finalize');
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total * 100, e.loaded, e.total); };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try { resolve(JSON.parse(xhr.responseText).file); } catch (e) { reject(new Error('phản hồi upload không hợp lệ')); }
+        } else reject(new Error('upload lỗi HTTP ' + xhr.status));
+      };
+      xhr.onerror = () => reject(new Error('mất kết nối khi upload'));
+      xhr.send(file);
+    });
+
+    // Bước 3: chờ Gemini xử lý xong file
+    let f = info;
+    for (let t = 0; t < 90 && f.state === 'PROCESSING'; t++) {
+      await new Promise(r => setTimeout(r, 2000));
+      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/' + f.name + '?key=' + encodeURIComponent(key));
+      if (r.ok) f = await r.json();
+    }
+    if (f.state && f.state !== 'ACTIVE') throw new Error('file chưa sẵn sàng (' + f.state + ')');
+    return { uri: f.uri, mimeType: mime };
+  }
+
+  async function uploadAttachment(f) {
+    if (f.size > FILES_API_MAX) throw new Error('file quá lớn (tối đa 2GB)');
+    const ext = (f.name.split('.').pop() || '').toLowerCase();
+    const mime = (typeof IMAGE_MIME !== 'undefined' && IMAGE_MIME[ext]) || f.type || 'application/octet-stream';
+    progressSet(0);
+    setStatus('Đang tải lên ' + f.name + '...');
+    const fileData = await uploadToGemini(f, mime, (pct, loaded, total) => {
+      progressSet(pct);
+      setStatus('Đang tải lên ' + f.name + ': ' + pct.toFixed(0) + '% (' + fmtSize(loaded) + ' / ' + fmtSize(total) + ')');
+    });
+    return { name: f.name, fileData };
+  }
+
   async function readAttachment(f) {
-    if (f.size > MAX_FILE) throw new Error('file quá lớn (tối đa 20MB)');
     const name = f.name;
+    // File lớn: tải lên Gemini Files API, không đọc vào RAM
+    if (f.size > FILES_API_MIN) return uploadAttachment(f);
     const ext = (name.split('.').pop() || '').toLowerCase();
 
     if (IMAGE_MIME[ext]) {
@@ -746,18 +822,23 @@
       return { name, inline: { mimeType: IMAGE_MIME[ext], data: toBase64(await f.arrayBuffer()) } };
     }
 
-    const buf = await f.arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    const isZipMagic = bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4B; // "PK"
-
+    // Kiểm tra "PK" đầu file để nhận diện zip dù đuôi lạ
+    const head = new Uint8Array(await f.slice(0, 8000).arrayBuffer());
+    const isZipMagic = head.length > 4 && head[0] === 0x50 && head[1] === 0x4B;
     if (ZIP_EXTS.includes(ext) || isZipMagic) {
-      return readZipText(name, buf);
+      return readZipText(name, f);
     }
 
-    if (!isTextBytes(bytes)) {
-      throw new Error('file nhị phân (' + (ext || 'không đuôi') + ') chưa hỗ trợ. Hãy cho biết file này từ app nào để mình thêm.');
+    if (isTextBytes(head)) {
+      const part = await f.slice(0, TEXT_SAMPLE).text();
+      const more = f.size > TEXT_SAMPLE ? '\n...(file lớn, chỉ đọc ' + Math.round(TEXT_SAMPLE / 1000) + 'KB đầu)' : '';
+      return { name, text: cut(part) + more };
     }
-    return { name, text: cut(new TextDecoder('utf-8').decode(buf)) };
+
+    // Mọi định dạng lạ (.pcap, .px, .bin, .dex...): bóc chuỗi ký tự đọc được
+    progressSet(0);
+    const text = await stringsFromBlob(f, MAX_TEXT, progressSet);
+    return { name, text: '(file nhị phân ' + (ext || 'không đuôi') + ': chuỗi ký tự đọc được)\n' + text };
   }
 
   $('attachBtn').onclick = () => {
@@ -773,7 +854,7 @@
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      pendingFile = await readAttachment({ name, size: bytes.length, arrayBuffer: async () => bytes.buffer });
+      pendingFile = await readAttachment(new File([bytes], name));
       setStatus('Đã đính kèm: ' + name + ' (nhập câu hỏi rồi nhấn Gửi)');
     } catch (e) {
       pendingFile = null;
@@ -1164,6 +1245,7 @@ jobs:
         const pre = att.text ? 'Nội dung file "' + att.name + '":\n' + att.text + '\n\n' : '';
         parts[0] = { text: pre + m.text };
         if (att.inline) parts.push({ inlineData: att.inline });
+        if (att.fileData) parts.push({ fileData: { mimeType: att.fileData.mimeType, fileUri: att.fileData.uri } });
       }
       return { role: m.role === 'user' ? 'user' : 'model', parts };
     });
