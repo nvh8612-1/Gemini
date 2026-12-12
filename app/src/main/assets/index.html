@@ -82,7 +82,6 @@
   body.float .send { width:44px; height:44px; padding:0; border-radius:50%; background:#8b6cff; font-size:0; display:flex; align-items:center; justify-content:center; }
   body.float .send::before { content:'➤'; font-size:18px; color:#fff; }
   body.float #chat { padding:12px; }
-  body.float #attachBtn { display:none; }
   #progress { height:3px; position:relative; overflow:hidden; opacity:0; transition:opacity .3s; background:var(--line); }
   #progress.on { opacity:1; }
   #progress .bar { height:100%; width:0; background:linear-gradient(90deg,#4f8cff,#8b6cff,#ff7ab6); box-shadow:0 0 8px rgba(139,108,255,.6); transition:width .3s ease; border-radius:0 3px 3px 0; position:absolute; left:0; top:0; }
@@ -92,6 +91,55 @@
   .dots i:nth-child(2) { animation-delay:.2s; }
   .dots i:nth-child(3) { animation-delay:.4s; }
   @keyframes blink { 0%,80%,100% { opacity:.2; transform:translateY(0); } 40% { opacity:1; transform:translateY(-3px); } }
+
+  /* ---- Giao diện nâng cấp (lấy cảm hứng từ Uiverse, MIT) ---- */
+  .msg { animation: msgIn .28s ease both; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+  .msg.user { background: linear-gradient(135deg,#4f8cff,#7b61ff); box-shadow: 0 4px 14px rgba(79,140,255,.35); }
+  @keyframes msgIn { from { opacity:0; transform: translateY(8px) scale(.98); } to { opacity:1; transform:none; } }
+
+  textarea, input { transition: border-color .2s, box-shadow .2s, background .2s; }
+  textarea:focus, input:focus { box-shadow: 0 0 0 3px rgba(123,97,255,.25); }
+
+  .send { background: linear-gradient(135deg,#4f8cff,#8b6cff); transition: transform .15s, box-shadow .2s, opacity .2s;
+          box-shadow: 0 6px 16px rgba(123,97,255,.35); }
+  .send:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(123,97,255,.5); }
+  .send:active { transform: scale(.96); }
+
+  .icon-btn { transition: background .2s, transform .15s; }
+  .icon-btn:hover { background: var(--panel2); }
+  .icon-btn:active { transform: scale(.92); }
+
+  .btn { transition: transform .15s, background .2s, border-color .2s; }
+  .btn:hover { background: #262b36; border-color: #3a4150; }
+  .btn:active { transform: scale(.98); }
+  .btn.primary { background: linear-gradient(135deg,#4f8cff,#8b6cff); border-color: transparent; box-shadow: 0 6px 16px rgba(123,97,255,.3); }
+
+  .copybtn, .small-btn { transition: background .2s, transform .15s; }
+  .copybtn:hover, .small-btn:hover { background: #2a303c; }
+  .small-btn.primary { background: linear-gradient(135deg,#4f8cff,#8b6cff); border-color: transparent; }
+
+  .codebox { transition: box-shadow .2s; }
+  .codebox:hover { box-shadow: 0 4px 16px rgba(0,0,0,.3); }
+
+  .prompt-item { transition: border-color .2s, transform .15s; }
+  .prompt-item:hover { transform: translateX(2px); }
+  .prompt-item.active { box-shadow: 0 0 0 1px rgba(123,97,255,.5), 0 4px 14px rgba(123,97,255,.15); }
+
+  .empty { animation: msgIn .5s ease both; }
+  body.float .composer textarea { box-shadow: 0 2px 10px rgba(0,0,0,.3); }
+  #msgMenu { position:fixed; display:none; z-index:30; flex-direction:column; min-width:150px; background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 24px rgba(0,0,0,.45); overflow:hidden; }
+  #msgMenu.show { display:flex; animation: msgIn .15s ease both; }
+  #msgMenu button { background:none; border:none; color:var(--text); padding:12px 16px; text-align:left; font-size:14px; }
+  #msgMenu button + button { border-top:1px solid var(--line); }
+  #msgMenu button:active { background:var(--panel2); }
+  .msg { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  .caret { display:inline-block; width:2px; height:1em; background:var(--accent); margin-left:2px; vertical-align:text-bottom; animation: caretBlink .8s steps(1) infinite; }
+  @keyframes caretBlink { 50% { opacity:0; } }
+  #workspace { position:fixed; inset:0; background:var(--bg); z-index:20; display:none; flex-direction:column; }
+  #workspace.show { display:flex; }
+  .ws-item { background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:8px; }
+  .ws-item .row { gap:6px; }
+  .ws-preview { font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--muted); max-height:54px; overflow:hidden; white-space:pre-wrap; word-break:break-all; }
 </style>
 </head>
 <body>
@@ -116,6 +164,8 @@
   <button class="send" id="sendBtn">Gửi</button>
 </div>
 
+<div id="msgMenu"></div>
+
 <!-- Sidebar -->
 <div id="overlay"></div>
 <aside id="drawer">
@@ -123,18 +173,40 @@
   <button class="btn primary" id="newChatBtn">+ Trò chuyện mới</button>
   <div class="label">Prompt</div>
   <div id="drawerPrompts" style="display:flex;flex-direction:column;gap:8px;"></div>
-  <button class="btn primary" id="syncBtn">☁ Lấy dữ liệu trò chuyện Supabase</button>
-  <button class="btn" id="saveSyncBtn">☁ Lưu dữ liệu lên Supabase</button>
   <select class="btn" id="exportFormat">
     <option value="json">Định dạng: JSON</option>
     <option value="txt">Định dạng: TXT</option>
     <option value="md">Định dạng: Markdown (.md)</option>
   </select>
   <button class="btn" id="exportBtn">💾 Lưu cuộc trò chuyện (Download)</button>
+  <button class="btn" id="wsBtn">🗂 Workspace <span class="tag" id="wsTag"></span></button>
+  <button class="btn" id="deepThinkBtn">🧠 Suy nghĩ sâu: TẮT</button>
   <button class="btn" id="loadBtn">📂 Lấy dữ liệu từ file JSON</button>
   <input type="file" id="loadInput" accept="application/json,.json" hidden>
   <button class="btn" id="drawerSettings">⚙ Cài đặt API & Prompt</button>
 </aside>
+
+<!-- Workspace -->
+<div id="workspace">
+  <header>
+    <button class="icon-btn" id="closeWs" aria-label="Đóng">✕</button>
+    <h1>Workspace</h1>
+    <span class="tag" id="wsCount"></span>
+  </header>
+  <div class="settings-body">
+    <div class="hint">Các file bạn lưu từ code (nút "+ Workspace"). Gõ /gitzip để đóng gói tất cả thành zip và đẩy lên GitHub. Bạn có thể đổi đường dẫn file ngay bên dưới.</div>
+    <div id="wsList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    <div class="card">
+      <div class="label">Thêm file trống</div>
+      <input id="wsNewPath" placeholder="app/src/main/AndroidManifest.xml">
+      <textarea id="wsNewContent" class="code" placeholder="Nội dung file"></textarea>
+      <div class="row">
+        <button class="small-btn primary" id="wsAdd">Thêm file</button>
+        <button class="small-btn danger" id="wsClear">Xóa tất cả</button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <!-- Settings -->
 <div id="settings">
@@ -148,10 +220,10 @@
       <div class="label">API key Gemini (Google AI Studio)</div>
       <div class="hint">Nhập nhiều key, mỗi dòng một key. Nếu key hết quota (lỗi 429) hoặc key sai, app tự đổi sang key tiếp theo và trò chuyện tiếp.</div>
       <textarea id="keysInput" rows="4" placeholder="AIza...&#10;AIza..."></textarea>
+      <button class="small-btn primary" id="checkKeysBtn" style="display:none;align-self:flex-start">Kiểm Tra & Lưu</button>
+      <div class="hint" id="modelListView"></div>
       <div class="label">Model</div>
       <input id="modelInput" placeholder="gemini-3.5-flash-lite">
-      <div class="label">Mã đồng bộ Supabase (Sync ID)</div>
-      <input id="syncIdInput" placeholder="main">
       <div class="label">Chuỗi model tự đổi khi lỗi (cách nhau bằng dấu phẩy)</div>
       <input id="chainInput" placeholder="gemini-3.5-flash-lite,gemini-3.5-flash">
       <div class="hint">Khi model lỗi, app thử lần lượt từng API key rồi chuyển sang model kế tiếp trong chuỗi.</div>
@@ -160,6 +232,15 @@
         <button class="small-btn primary" id="saveKeys">Lưu API & Model</button>
         <button class="small-btn" id="resetIndex">Reset về key #1</button>
       </div>
+    </div>
+
+    <div class="card">
+      <div class="label">GitHub (để /gitzip đẩy project lên)</div>
+      <input id="ghRepoInput" placeholder="owner/ten-repo">
+      <input id="ghBranchInput" placeholder="main">
+      <input id="ghTokenInput" type="password" placeholder="Personal Access Token (quyền Contents + Actions)">
+      <div class="hint">Token chỉ lưu trên máy này. Gõ /gitzip trong ô chat để đóng gói Workspace và đẩy lên GitHub.</div>
+      <div class="row"><button class="small-btn primary" id="ghSave">Lưu GitHub</button></div>
     </div>
 
     <div class="card">
@@ -188,7 +269,6 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 (function () {
@@ -196,7 +276,6 @@
   const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
   const MAX_HISTORY = 30;
   const MAX_MESSAGES = 80; // chỉ giữ 80 tin nhắn mới nhất, tự xóa tin cũ
-  const MAX_SYNC = 80; // chỉ đẩy 60 tin nhắn gần nhất lên Supabase để tránh dòng quá lớn
 
   const $ = (id) => document.getElementById(id);
   const chat = $('chat'), input = $('input'), sendBtn = $('sendBtn'), statusEl = $('status');
@@ -205,43 +284,7 @@
   let editingPromptId = null;
   let busy = false;
   let pendingFile = null;
-
-  // ---------- Supabase sync (ghi đè + realtime) ----------
-  const SB_URL = 'https://cjgtwzuwvcoddafyuady.supabase.co';
-  const SB_KEY = 'sb_publishable_hIAvoJUtcwRAK1jP_e-RdQ_UIJB4rG7';
-  const sb = (window.supabase && window.supabase.createClient) ? window.supabase.createClient(SB_URL, SB_KEY) : null;
-  let rtChannel = null;
-
-  function sameMessages(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
-
-  async function pullSync() {
-    if (!sb) { setStatus('Không tải được thư viện Supabase (cần Internet).'); return; }
-    setStatus('Đang lấy dữ liệu từ Supabase...');
-    const { data, error } = await sb.from('chats').select('messages').eq('id', S.syncId).maybeSingle();
-    if (error) { setStatus('Lỗi Supabase: ' + error.message); return; }
-    if (!data) { setStatus('Chưa có dữ liệu cho mã "' + S.syncId + '" trên Supabase'); return; }
-    S.messages = Array.isArray(data.messages) ? data.messages : [];
-    save(); renderChat(); setStatus('Đã ghi đè bằng dữ liệu từ Supabase');
-  }
-
-  async function pushSync() {
-    if (!sb) return;
-    const { error } = await sb.from('chats').upsert({ id: S.syncId, messages: S.messages.slice(-MAX_SYNC), updated_at: new Date().toISOString() });
-    if (error) setStatus('Không đồng bộ được: ' + error.message);
-  }
-
-  function subscribeRealtime() {
-    if (!sb) return;
-    if (rtChannel) { sb.removeChannel(rtChannel); rtChannel = null; }
-    rtChannel = sb.channel('chat-' + S.syncId)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'chats', filter: 'id=eq.' + S.syncId }, (payload) => {
-        const row = payload.new;
-        if (!row || !Array.isArray(row.messages)) return;
-        if (sameMessages(row.messages, S.messages)) return;
-        S.messages = row.messages; save(); renderChat(); setStatus('Cập nhật realtime từ Supabase');
-      })
-      .subscribe();
-  }
+  let renderLimit = 40; // chỉ vẽ 40 tin nhắn gần nhất để nhẹ RAM
 
   function defaults() {
     return {
@@ -250,8 +293,13 @@
       keyIndex: 0,
       prompts: [{ id: 'p1', name: 'Trợ lý tiếng Việt', text: 'Bạn là trợ lý AI thân thiện. Luôn trả lời bằng tiếng Việt, rõ ràng và ngắn gọn.' }],
       activePromptId: 'p1',
-      syncId: 'main',
       memory: [],
+      ghRepo: '',
+      ghToken: '',
+      ghBranch: 'main',
+      workspace: [],
+      deepThink: false,
+      modelList: [],
       chain: 'gemini-3.5-flash-lite,gemini-3.5-flash,gemini-2.5-flash',
       messages: []
     };
@@ -264,7 +312,13 @@
   }
   function save() {
     if (S.messages.length > MAX_MESSAGES) S.messages = S.messages.slice(-MAX_MESSAGES);
-    localStorage.setItem(STORE_KEY, JSON.stringify(S));
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(S));
+    } catch (e) {
+      // Hết dung lượng lưu trữ: giữ ít tin nhắn hơn rồi lưu lại, tránh crash
+      S.messages = S.messages.slice(-20);
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e2) { setStatus('Bộ nhớ đầy, hãy xóa bớt lịch sử'); }
+    }
   }
 
   function activePrompt() { return S.prompts.find(p => p.id === S.activePromptId) || null; }
@@ -278,8 +332,19 @@
       e.textContent = 'Bắt đầu trò chuyện. Nhập câu hỏi bên dưới.';
       chat.appendChild(e);
     }
-    S.messages.forEach(m => {
+    const start = Math.max(0, S.messages.length - renderLimit);
+    if (start > 0) {
+      const more = document.createElement('button');
+      more.className = 'small-btn';
+      more.style.alignSelf = 'center';
+      more.textContent = 'Xem tin cũ hơn (' + start + ')';
+      more.onclick = () => { renderLimit += 40; renderChat(); };
+      chat.appendChild(more);
+    }
+    S.messages.slice(start).forEach((m, j) => {
+      const idx = start + j;
       const d = document.createElement('div');
+      d.dataset.idx = idx;
       if (m.role === 'user') {
         d.className = 'msg user';
         d.textContent = m.text;
@@ -347,7 +412,15 @@
       const ext = extFor(lang);
       saveFileDownload('code-' + Date.now() + '.' + ext, code, mimeFor(ext));
     };
-    head.append(label, btn, saveBtn);
+    const wsBtn = document.createElement('button');
+    wsBtn.className = 'copybtn';
+    wsBtn.textContent = '+ Workspace';
+    wsBtn.onclick = () => {
+      const path = 'files/file-' + Date.now() + '.' + extFor(lang);
+      addWsFile(path, code);
+      setStatus('Đã thêm vào Workspace: ' + path);
+    };
+    head.append(label, btn, saveBtn, wsBtn);
     const pre = document.createElement('pre');
     const c = document.createElement('code');
     c.textContent = code;
@@ -421,9 +494,10 @@
   }
 
   function renderKeys() {
+    renderGh(); updateWsTag();
+    updateCheckBtn(); renderModelList();
     $('keysInput').value = S.keys.join('\n');
     $('modelInput').value = S.model || DEFAULT_MODEL;
-    $('syncIdInput').value = S.syncId || 'main';
     $('chainInput').value = S.chain || '';
     updateKeyInfo();
   }
@@ -466,29 +540,17 @@
   $('settingsBtn').onclick = openSettings;
   $('drawerSettings').onclick = openSettings;
   $('exportBtn').onclick = exportChat;
-  $('syncBtn').onclick = async () => { openDrawer(false); progressStart(); await pullSync(); progressDone(); subscribeRealtime(); };
-  $('saveSyncBtn').onclick = async () => {
-    openDrawer(false);
-    if (!sb) { setStatus('Không tải được thư viện Supabase (cần Internet).'); return; }
-    progressStart();
-    setStatus('Đang lưu lên Supabase...');
-    const { error } = await sb.from('chats').upsert({ id: S.syncId, messages: S.messages.slice(-MAX_SYNC), updated_at: new Date().toISOString() });
-    progressDone();
-    setStatus(error ? 'Lỗi lưu Supabase: ' + error.message : 'Đã lưu ' + S.messages.length + ' tin nhắn lên Supabase');
-  };
   $('closeSettings').onclick = closeSettings;
 
   $('newChatBtn').onclick = () => {
-    S.messages = []; save(); renderChat(); openDrawer(false); setStatus('Đã tạo trò chuyện mới'); pushSync();
+    S.messages = []; save(); renderChat(); openDrawer(false); setStatus('Đã tạo trò chuyện mới');
   };
 
   // ---------- API keys ----------
   $('saveKeys').onclick = () => {
     S.keys = $('keysInput').value.split('\n').map(s => s.trim()).filter(Boolean);
     S.model = $('modelInput').value.trim() || DEFAULT_MODEL;
-    S.syncId = $('syncIdInput').value.trim() || 'main';
     S.chain = $('chainInput').value.trim() || 'gemini-3.5-flash-lite,gemini-3.5-flash,gemini-2.5-flash';
-    subscribeRealtime();
     if (S.keyIndex >= S.keys.length) S.keyIndex = 0;
     save(); updateKeyInfo(); setStatus('Đã lưu ' + S.keys.length + ' API key');
   };
@@ -532,9 +594,78 @@
     save(); renderPrompts(); renderDrawer();
   }
 
+  // ---------- Menu khi giữ tin nhắn: Copy / Chỉnh sửa ----------
+  const menu = $('msgMenu');
+  let pressTimer = null, pressX = 0, pressY = 0;
+
+  chat.addEventListener('touchstart', (e) => {
+    const el = e.target.closest('.msg[data-idx]');
+    if (!el) return;
+    pressX = e.touches[0].clientX; pressY = e.touches[0].clientY;
+    pressTimer = setTimeout(() => { pressTimer = null; showMsgMenu(el, pressX, pressY); }, 450);
+  }, { passive: true });
+  chat.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    if (Math.abs(t.clientX - pressX) > 10 || Math.abs(t.clientY - pressY) > 10) { clearTimeout(pressTimer); pressTimer = null; }
+  }, { passive: true });
+  chat.addEventListener('touchend', () => { clearTimeout(pressTimer); pressTimer = null; });
+  chat.addEventListener('contextmenu', (e) => {
+    const el = e.target.closest('.msg[data-idx]');
+    if (!el) return;
+    e.preventDefault();
+    showMsgMenu(el, e.clientX, e.clientY);
+  });
+
+  function showMsgMenu(el, x, y) {
+    const i = Number(el.dataset.idx);
+    const m = S.messages[i];
+    if (!m) return;
+    menu.innerHTML = '';
+    addMenuBtn('Copy', () => copyPlain(m.text));
+    if (m.role === 'user') addMenuBtn('Chỉnh sửa', () => editMessage(i));
+    menu.classList.add('show');
+    const r = menu.getBoundingClientRect();
+    menu.style.left = Math.min(Math.max(8, x - r.width / 2), window.innerWidth - r.width - 8) + 'px';
+    menu.style.top = Math.max(8, Math.min(y - r.height - 12, window.innerHeight - r.height - 8)) + 'px';
+  }
+  function addMenuBtn(label, fn) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = (ev) => { ev.stopPropagation(); hideMsgMenu(); fn(); };
+    menu.appendChild(b);
+  }
+  function hideMsgMenu() { menu.classList.remove('show'); }
+  document.addEventListener('touchstart', (e) => { if (!menu.contains(e.target)) hideMsgMenu(); }, { passive: true });
+  document.addEventListener('mousedown', (e) => { if (!menu.contains(e.target)) hideMsgMenu(); });
+
+  function copyPlain(t) {
+    const done = () => setStatus('Đã copy tin nhắn');
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) { setStatus('Không copy được'); }
+      ta.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done).catch(fallback);
+    else fallback();
+  }
+
+  // Chỉnh sửa tin nhắn của bạn: xóa từ tin đó trở đi (kể cả câu trả lời của Gemini), đưa nội dung về ô chat
+  function editMessage(i) {
+    const m = S.messages[i];
+    if (!m || m.role !== 'user') return;
+    const text = m.text.replace(/\n📎 [^\n]*$/, '');
+    S.messages = S.messages.slice(0, i);
+    save(); renderChat();
+    input.value = text; autoGrow(); input.focus();
+    setStatus('Đã đưa tin nhắn về ô chat. Sửa rồi nhấn Gửi. Câu trả lời cũ đã bị xóa.');
+  }
+
   // ---------- Đính kèm file (txt/code, zip, pdf, ảnh) ----------
   const MAX_TEXT = 300000;
-  const MAX_INLINE = 15 * 1024 * 1024;
+  const MAX_INLINE = 4 * 1024 * 1024;
+  const MAX_FILE = 20 * 1024 * 1024;
 
   function isTextBytes(bytes) {
     const n = Math.min(bytes.length, 8000);
@@ -594,11 +725,12 @@
   }
 
   async function readAttachment(f) {
+    if (f.size > MAX_FILE) throw new Error('file quá lớn (tối đa 20MB)');
     const name = f.name;
     const ext = (name.split('.').pop() || '').toLowerCase();
 
     if (IMAGE_MIME[ext]) {
-      if (f.size > MAX_INLINE) throw new Error('file quá lớn (tối đa 15MB)');
+      if (f.size > MAX_INLINE) throw new Error('ảnh/PDF quá lớn (tối đa 4MB)');
       return { name, inline: { mimeType: IMAGE_MIME[ext], data: toBase64(await f.arrayBuffer()) } };
     }
 
@@ -616,7 +748,28 @@
     return { name, text: cut(new TextDecoder('utf-8').decode(buf)) };
   }
 
-  $('attachBtn').onclick = () => $('fileInput').click();
+  $('attachBtn').onclick = () => {
+    // Trong cửa sổ nổi không có bộ chọn file của WebView, nên nhờ app chính mở bộ chọn
+    if (document.body.classList.contains('float') && window.Android && Android.pickFile) Android.pickFile();
+    else $('fileInput').click();
+  };
+  // Nhận file từ app (dùng cho cửa sổ nổi)
+  window.onNativeFile = async (name, b64) => {
+    progressStart();
+    setStatus('Đang đọc file ' + name + '...');
+    try {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      pendingFile = await readAttachment({ name, size: bytes.length, arrayBuffer: async () => bytes.buffer });
+      setStatus('Đã đính kèm: ' + name + ' (nhập câu hỏi rồi nhấn Gửi)');
+    } catch (e) {
+      pendingFile = null;
+      setStatus('Không đọc được file: ' + e.message);
+    }
+    progressDone();
+  };
+  window.onNativeError = (msg) => setStatus(msg);
   $('fileInput').onchange = async (e) => {
     const f = e.target.files[0];
     e.target.value = '';
@@ -708,6 +861,230 @@
     saveFileDownload(name, data, mime);
   }
 
+  // ---------- Workspace ----------
+  function updateWsTag() {
+    const n = (S.workspace || []).length;
+    $('wsTag').textContent = n ? n + ' file' : '';
+    $('wsCount').textContent = n + ' file';
+  }
+  function addWsFile(path, content) {
+    path = path.replace(/^\/+/, '').trim();
+    if (!path) return false;
+    const i = S.workspace.findIndex(f => f.path === path);
+    if (i >= 0) S.workspace[i].content = content; else S.workspace.push({ path, content });
+    save(); updateWsTag();
+    return true;
+  }
+  function renderWs() {
+    const box = $('wsList');
+    box.innerHTML = '';
+    S.workspace.forEach((f, i) => {
+      const item = document.createElement('div');
+      item.className = 'ws-item';
+      const pathInput = document.createElement('input');
+      pathInput.value = f.path;
+      const preview = document.createElement('div');
+      preview.className = 'ws-preview';
+      preview.textContent = f.content.slice(0, 200);
+      const row = document.createElement('div');
+      row.className = 'row';
+      const rename = document.createElement('button');
+      rename.className = 'small-btn primary';
+      rename.textContent = 'Lưu tên';
+      rename.onclick = () => {
+        const np = pathInput.value.replace(/^\/+/, '').trim();
+        if (!np) return;
+        S.workspace[i].path = np; save(); renderWs(); setStatus('Đã đổi tên: ' + np);
+      };
+      const del = document.createElement('button');
+      del.className = 'small-btn danger';
+      del.textContent = 'Xóa';
+      del.onclick = () => { S.workspace.splice(i, 1); save(); updateWsTag(); renderWs(); };
+      row.append(rename, del);
+      item.append(pathInput, preview, row);
+      box.appendChild(item);
+    });
+    if (!S.workspace.length) box.innerHTML = '<div class="hint">Workspace đang trống.</div>';
+    updateWsTag();
+  }
+  $('wsBtn').onclick = () => { openDrawer(false); renderWs(); $('workspace').classList.add('show'); };
+  $('closeWs').onclick = () => $('workspace').classList.remove('show');
+  $('wsAdd').onclick = () => {
+    if (!addWsFile($('wsNewPath').value, $('wsNewContent').value)) { setStatus('Nhập đường dẫn file'); return; }
+    $('wsNewPath').value = ''; $('wsNewContent').value = ''; renderWs(); setStatus('Đã thêm file');
+  };
+  let clearArmed = false;
+  $('wsClear').onclick = () => {
+    if (!S.workspace.length) return;
+    if (!clearArmed) {
+      clearArmed = true; $('wsClear').textContent = 'Bấm lần nữa để xóa';
+      setTimeout(() => { clearArmed = false; $('wsClear').textContent = 'Xóa tất cả'; }, 3000);
+      return;
+    }
+    clearArmed = false; $('wsClear').textContent = 'Xóa tất cả';
+    S.workspace = []; save(); renderWs(); setStatus('Đã xóa Workspace');
+  };
+
+  // ---------- GitHub + /gitzip ----------
+  function renderGh() {
+    $('ghRepoInput').value = S.ghRepo || '';
+    $('ghBranchInput').value = S.ghBranch || 'main';
+    $('ghTokenInput').value = S.ghToken || '';
+  }
+  $('ghSave').onclick = () => {
+    S.ghRepo = $('ghRepoInput').value.trim();
+    S.ghBranch = $('ghBranchInput').value.trim() || 'main';
+    S.ghToken = $('ghTokenInput').value.trim();
+    save(); setStatus('Đã lưu cấu hình GitHub');
+  };
+
+  const WORKFLOW = `name: Build project APK
+on:
+  push:
+    paths: ['projects/**']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Unzip latest project
+        run: |
+          ZIP=$(ls -t projects/*.zip | head -1)
+          rm -rf build_src && mkdir build_src && unzip -q "$ZIP" -d build_src
+          ROOT=$(dirname "$(find build_src -maxdepth 4 -name 'settings.gradle*' | head -1)")
+          if [ -z "$ROOT" ]; then echo "Khong tim thay settings.gradle trong zip"; exit 1; fi
+          echo "PROJECT_ROOT=$ROOT" >> $GITHUB_ENV
+      - name: Build debug APK
+        run: |
+          cd "$PROJECT_ROOT"
+          gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: build_src/**/build/outputs/apk/debug/*.apk
+`;
+
+  async function ghFetch(url, opts) {
+    return fetch('https://api.github.com/repos/' + S.ghRepo + url, Object.assign({
+      headers: { 'Authorization': 'Bearer ' + S.ghToken, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }
+    }, opts || {}));
+  }
+  async function ghPut(path, b64, message) {
+    const res = await ghFetch('/contents/' + encodeURI(path), {
+      method: 'PUT',
+      body: JSON.stringify({ message: message, content: b64, branch: S.ghBranch || 'main' })
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error(d.message || ('HTTP ' + res.status));
+    }
+  }
+  async function ensureWorkflow() {
+    const path = '.github/workflows/build-project.yml';
+    const r = await ghFetch('/contents/' + path + '?ref=' + (S.ghBranch || 'main'), { method: 'GET' });
+    if (r.status === 200) return;
+    await ghPut(path, btoa(WORKFLOW), 'Add project build workflow');
+  }
+
+  async function gitZip() {
+    if (!S.workspace.length) { setStatus('Workspace trống, chưa có file để đóng gói'); return; }
+    if (!S.ghRepo || !S.ghToken) { setStatus('Chưa nhập repo và token GitHub trong Cài đặt'); return; }
+    if (!window.JSZip) { setStatus('Chưa tải được JSZip (cần Internet)'); return; }
+    progressStart();
+    try {
+      setStatus('Đang đóng gói ' + S.workspace.length + ' file...');
+      const zip = new JSZip();
+      S.workspace.forEach(f => zip.file(f.path, f.content));
+      const b64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+      const name = 'project-' + new Date().toISOString().replace(/[:.]/g, '-') + '.zip';
+      setStatus('Đang đẩy ' + name + ' lên ' + S.ghRepo + '...');
+      await ghPut('projects/' + name, b64, 'Add project ' + name);
+      await ensureWorkflow();
+      setStatus('Đã đẩy ' + name + '. Vào tab Actions của repo để tải APK.');
+    } catch (e) {
+      setStatus('Lỗi /gitzip: ' + e.message);
+    }
+    progressDone();
+  }
+
+  // ---------- Suy nghĩ sâu ----------
+  function renderDeepThink() {
+    $('deepThinkBtn').textContent = '🧠 Suy nghĩ sâu: ' + (S.deepThink ? 'BẬT' : 'TẮT');
+  }
+  $('deepThinkBtn').onclick = () => {
+    S.deepThink = !S.deepThink;
+    save(); renderDeepThink();
+    setStatus(S.deepThink ? 'Đã bật suy nghĩ sâu (câu trả lời chậm hơn nhưng kỹ hơn)' : 'Đã tắt suy nghĩ sâu');
+  };
+  renderDeepThink();
+
+  // ---------- Kiểm tra & lưu key / model ----------
+  function updateCheckBtn() {
+    const has = $('keysInput').value.split('\n').some(l => l.trim().indexOf('AQ.') === 0);
+    $('checkKeysBtn').style.display = has ? 'inline-block' : 'none';
+  }
+  function renderModelList() {
+    const list = S.modelList || [];
+    $('modelListView').textContent = list.length ? 'Model Gemini List: ' + list.join(', ') : '';
+  }
+  $('keysInput').addEventListener('input', updateCheckBtn);
+
+  // Gửi một yêu cầu rất nhỏ để xem key + model có dùng được không (429 = key đúng nhưng hết quota)
+  async function pingModel(key, model) {
+    try {
+      const res = await fetch(endpoint(model, key), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'ping' }] }], generationConfig: { maxOutputTokens: 1 } })
+      });
+      return { ok: res.ok || res.status === 429, status: res.status };
+    } catch (e) {
+      return { ok: false, status: 0 };
+    }
+  }
+
+  async function checkAndSave() {
+    const keys = $('keysInput').value.split('\n').map(x => x.trim()).filter(Boolean);
+    const models = [];
+    ($('chainInput').value + ',' + $('modelInput').value + ',' + (S.chain || '')).split(',')
+      .map(x => x.trim()).filter(Boolean).forEach(m => { if (models.indexOf(m) === -1) models.push(m); });
+    if (!keys.length || !models.length) { setStatus('Chưa có key hoặc model'); return; }
+
+    const btn = $('checkKeysBtn');
+    btn.disabled = true; progressStart();
+    const okKeys = new Set(), okModels = new Set();
+    const total = keys.length * models.length;
+    let done = 0;
+    for (let ki = 0; ki < keys.length; ki++) {
+      for (const m of models) {
+        done++;
+        setStatus('Đang kiểm tra ' + done + '/' + total + ': ' + m + ' (key ' + (ki + 1) + ')');
+        const r = await pingModel(keys[ki], m);
+        if (r.ok) { okKeys.add(keys[ki]); okModels.add(m); }
+      }
+    }
+    progressDone(); btn.disabled = false;
+
+    if (!okKeys.size) { setStatus('Không key nào hoạt động. Kiểm tra lại key hoặc quyền truy cập.'); return; }
+    const workingModels = models.filter(m => okModels.has(m));
+    S.keys = keys.filter(k => okKeys.has(k));
+    S.modelList = workingModels;
+    S.chain = workingModels.join(',');
+    S.model = workingModels[0];
+    S.keyIndex = 0;
+    save(); renderKeys(); renderModelList();
+    setStatus('Đã lưu ' + S.keys.length + ' key và ' + workingModels.length + ' model hoạt động');
+  }
+  $('checkKeysBtn').onclick = checkAndSave;
+
   // ---------- Bộ nhớ tự động ----------
   function renderMemory() { $('memInput').value = (S.memory || []).join('\n'); }
   $('saveMem').onclick = () => {
@@ -779,6 +1156,8 @@
       return { role: m.role === 'user' ? 'user' : 'model', parts };
     });
     const body = { contents: history };
+    // Chế độ suy nghĩ sâu: cho Gemini thêm thời gian suy luận trước khi trả lời
+    if (S.deepThink) body.generationConfig = { thinkingConfig: { thinkingBudget: 8192 } };
     const p = activePrompt();
     let sysText = p ? p.text : '';
     if (S.memory && S.memory.length) sysText += '\n\nThông tin đã ghi nhớ về người dùng:\n- ' + S.memory.join('\n- ');
@@ -831,6 +1210,12 @@
         // Lỗi do key (hết quota, key sai) -> thử key kế tiếp của cùng model
         // Lỗi do yêu cầu sai (không liên quan key/model) thì đổi key cũng vô ích -> dừng
         const requestProblem = res.status === 400 && !/key/i.test(msg);
+        // Model không hỗ trợ suy nghĩ sâu: bỏ phần đó và thử lại cùng key
+        if (body.generationConfig && /thinking/i.test(msg)) {
+          delete body.generationConfig;
+          i--;
+          continue;
+        }
         if (requestProblem) throw new Error(msg);
         // Mọi lỗi khác (hết quota, key sai, model lỗi/quá tải...) -> đổi sang API key kế tiếp
       }
@@ -843,6 +1228,7 @@
   async function send() {
     if (busy) return;
     const text = input.value.trim();
+    if (text === '/gitzip') { input.value = ''; autoGrow(); gitZip(); return; }
     if (!text && !pendingFile) return;
     if (!S.keys.length) {
       setStatus('Chưa có API key. Vào Cài đặt để nhập key.');
@@ -853,9 +1239,11 @@
     const att = pendingFile;
     pendingFile = null;
     const finalText = text || 'Hãy đọc file đính kèm và trả lời.';
+    const fromRect = input.getBoundingClientRect();
     input.value = ''; autoGrow();
     S.messages.push({ role: 'user', text: att ? finalText + '\n📎 ' + att.name : finalText });
     save(); renderChat();
+    flyIn(fromRect);
 
     busy = true; sendBtn.disabled = true;
     progressStart();
@@ -868,16 +1256,57 @@
     try {
       const reply = await askGemini(att);
       S.messages.push({ role: 'model', text: reply });
-      pushSync();
       learnMemory(finalText, reply);
     } catch (e) {
       S.messages.push({ role: 'model', text: e.message, error: true });
       setStatus('');
     }
     save();
-    busy = false; sendBtn.disabled = false;
     progressDone();
     renderChat();
+    typeLastReply(() => { busy = false; sendBtn.disabled = false; });
+  }
+
+  // Hiệu ứng: tin nhắn của bạn bay từ ô nhập lên khung chat
+  function flyIn(from) {
+    const els = chat.querySelectorAll('.msg.user');
+    const el = els[els.length - 1];
+    if (!el || !from) return;
+    const to = el.getBoundingClientRect();
+    const dx = (from.left + from.width / 2) - (to.left + to.width / 2);
+    const dy = (from.top + from.height / 2) - (to.top + to.height / 2);
+    el.style.animation = 'none';
+    el.animate([
+      { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.45)', opacity: 0.3, borderRadius: '28px' },
+      { transform: 'translate(0,0) scale(1)', opacity: 1, borderRadius: '16px' }
+    ], { duration: 360, easing: 'cubic-bezier(.2,.9,.25,1)' });
+  }
+
+  // Hiệu ứng: Gemini gõ chữ nhanh (xong trong khoảng 1,2 giây), tự cuộn xuống theo
+  function typeLastReply(done) {
+    const last = S.messages[S.messages.length - 1];
+    const els = chat.querySelectorAll('.msg.model');
+    const el = els[els.length - 1];
+    if (!last || last.role !== 'model' || last.error || !el) { done(); return; }
+    const full = last.text;
+    const frameChars = Math.max(2, Math.ceil(full.length / 72));
+    let pos = 0;
+    el.innerHTML = '';
+    const step = () => {
+      pos = Math.min(full.length, pos + frameChars);
+      el.innerHTML = '';
+      renderBody(full.slice(0, pos), el);
+      if (pos < full.length) {
+        const c = document.createElement('span');
+        c.className = 'caret';
+        el.appendChild(c);
+      }
+      if (el.querySelector('.codebox')) el.classList.add('wide');
+      chat.scrollTop = chat.scrollHeight;
+      if (pos < full.length) requestAnimationFrame(step);
+      else done();
+    };
+    requestAnimationFrame(step);
   }
 
   function autoGrow() {
@@ -888,7 +1317,9 @@
   sendBtn.onclick = send;
   input.addEventListener('input', autoGrow);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+    // Trong cửa sổ nổi: Enter chỉ xuống dòng, gửi bằng nút Gửi.
+    const isFloat = document.body.classList.contains('float');
+    if (!isFloat && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
   });
 
   // ---------- Init ----------
@@ -897,7 +1328,10 @@
   renderPrompts();
   renderKeys();
   renderMemory();
-  subscribeRealtime();
+  // Khi máy thiếu RAM, app gọi hàm này để thu gọn màn hình chat
+  window.trimDom = () => { renderLimit = 20; renderChat(); };
+  window.addEventListener('error', (e) => setStatus('Lỗi: ' + (e.message || 'không rõ')));
+  window.addEventListener('unhandledrejection', (e) => setStatus('Lỗi: ' + ((e.reason && e.reason.message) || 'không rõ')));
   if (document.body.classList.contains('float')) {
     $('title').textContent = 'Gemini';
     $('backBtn').onclick = () => { if (window.Android && Android.close) Android.close(); };

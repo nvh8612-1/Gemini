@@ -10,6 +10,11 @@ import androidx.core.app.ServiceCompat;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.util.Log;
+import android.util.Base64;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.view.ViewOutlineProvider;
+import org.json.JSONObject;
 import android.widget.Toast;
 import android.os.Handler;
 import android.os.Looper;
@@ -44,6 +49,8 @@ public class FloatingService extends Service {
     private ImageView bubble;
     private WindowManager.LayoutParams bubbleLp;
     private WebView panel;
+    private FrameLayout container;
+    private static FloatingService current;
     private WindowManager.LayoutParams panelLp;
     private WebViewAssetLoader loader;
 
@@ -65,6 +72,7 @@ public class FloatingService extends Service {
     public void onCreate() {
         super.onCreate();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        current = this;
         startAsForeground();
         loader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
@@ -180,7 +188,12 @@ public class FloatingService extends Service {
         bg.setCornerRadius(dp(16));
         bg.setColor(Color.parseColor("#0f1115"));
         bg.setStroke(dp(1), Color.parseColor("#2a2f3a"));
-        panel.setBackground(bg);
+        panel.setBackgroundColor(Color.TRANSPARENT);
+        container = new FrameLayout(ctx);
+        container.setBackground(bg);
+        container.setClipToOutline(true);
+        container.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+        container.addView(panel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         panel.addJavascriptInterface(new PanelBridge(), "Android");
 
         panelLp = new WindowManager.LayoutParams(
@@ -194,7 +207,7 @@ public class FloatingService extends Service {
         panel.setVisibility(View.VISIBLE);
         panel.setAlpha(1f);
         panel.loadUrl(PAGE);
-        wm.addView(panel, panelLp);
+        wm.addView(container, panelLp);
         toast("Đã mở cửa sổ chat");
     }
 
@@ -209,7 +222,7 @@ public class FloatingService extends Service {
         panelLp.x = x;
         panelLp.y = y;
         // Chỉ cập nhật vị trí khi cửa sổ đã được gắn; gọi khi chưa gắn sẽ gây lỗi và không mở được chat
-        if (panel.isAttachedToWindow()) wm.updateViewLayout(panel, panelLp);
+        if (container != null && container.isAttachedToWindow()) wm.updateViewLayout(container, panelLp);
     }
 
     // Cầu nối để nút "‹ Quay lại" trong cửa sổ nổi thu gọn lại thành bong bóng
@@ -217,6 +230,13 @@ public class FloatingService extends Service {
         @JavascriptInterface
         public void close() {
             new Handler(Looper.getMainLooper()).post(FloatingService.this::closePanel);
+        }
+
+        @JavascriptInterface
+        public void pickFile() {
+            Intent i = new Intent(FloatingService.this, FilePickerActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
         }
     }
 
@@ -226,13 +246,33 @@ public class FloatingService extends Service {
 
     private void closePanel() {
         if (panel == null) return;
-        try { wm.removeView(panel); } catch (Exception ignored) { }
+        try { if (container != null) wm.removeView(container); } catch (Exception ignored) { }
+        container = null;
         try { panel.destroy(); } catch (Exception ignored) { }
         panel = null;
     }
 
+    // Nhận file từ FilePickerActivity và đưa vào cửa sổ chat
+    static void deliver(String name, byte[] bytes, String err) {
+        FloatingService s = current;
+        if (s != null) s.sendToPanel(name, bytes, err);
+    }
+
+    private void sendToPanel(String name, byte[] bytes, String err) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (panel == null) { toast("Mở cửa sổ chat trước khi đính kèm"); return; }
+            if (err != null || bytes == null) {
+                panel.evaluateJavascript("window.onNativeError && onNativeError(" + JSONObject.quote(err == null ? "Lỗi đọc file" : err) + ")", null);
+                return;
+            }
+            String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+            panel.evaluateJavascript("window.onNativeFile && onNativeFile(" + JSONObject.quote(name) + "," + JSONObject.quote(b64) + ")", null);
+        });
+    }
+
     @Override
     public void onDestroy() {
+        current = null;
         closePanel();
         if (bubble != null) {
             try { wm.removeView(bubble); } catch (Exception ignored) { }

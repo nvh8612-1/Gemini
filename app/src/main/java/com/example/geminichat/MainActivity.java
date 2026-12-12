@@ -2,6 +2,8 @@ package com.example.geminichat;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ComponentCallbacks2;
+import android.content.res.Configuration;
 import android.content.pm.PackageManager;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -76,6 +78,15 @@ public class MainActivity extends Activity {
         setContentView(webView);
         webView.loadUrl("https://appassets.androidplatform.net/assets/index.html");
 
+        // Khi máy thiếu RAM: thu gọn màn hình chat để tránh crash
+        getApplication().registerComponentCallbacks(new ComponentCallbacks2() {
+            @Override public void onTrimMemory(int level) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) trimChat();
+            }
+            @Override public void onLowMemory() { trimChat(); }
+            @Override public void onConfigurationChanged(Configuration newConfig) { }
+        });
+
         // Android 13+: xin quyền thông báo để bong bóng có thông báo cố định
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2002);
@@ -93,6 +104,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        // Ra màn hình chính: tạm dừng WebView để tiết kiệm CPU/RAM
+        if (webView != null) { webView.onPause(); webView.pauseTimers(); }
         // Khi thoát ra màn hình chính: hiện bong bóng nổi
         if (Settings.canDrawOverlays(this)) {
             ContextCompat.startForegroundService(this, new Intent(this, FloatingService.class));
@@ -102,6 +115,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        if (webView != null) { webView.onResume(); webView.resumeTimers(); }
         // Quay lại app: ẩn bong bóng
         stopService(new Intent(this, FloatingService.class));
     }
@@ -147,6 +161,10 @@ public class MainActivity extends Activity {
     }
 
     private static final int FILE_REQ = 1001;
+
+    private void trimChat() {
+        if (webView != null) webView.evaluateJavascript("if (window.trimDom) trimDom();", null);
+    }
     private ValueCallback<Uri[]> fileCb;
 
     @Override
