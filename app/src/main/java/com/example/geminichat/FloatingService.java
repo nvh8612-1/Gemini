@@ -20,6 +20,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.ContextThemeWrapper;
 import android.app.Service;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -230,6 +232,16 @@ public class FloatingService extends Service {
         @JavascriptInterface
         public void close() {
             new Handler(Looper.getMainLooper()).post(FloatingService.this::closePanel);
+        }
+
+        // Copy trong cửa sổ nổi: ghi trực tiếp vào bộ nhớ tạm của máy
+        @JavascriptInterface
+        public void copyText(String text) {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("gemini", text));
+                toast("Đã copy");
+            });
         }
 
         @JavascriptInterface

@@ -71,6 +71,7 @@
   .codebox pre { margin:0; padding:10px; overflow-x:auto; font:13px/1.5 ui-monospace,Menlo,Consolas,monospace; color:#d7dae0; white-space:pre; }
   select.btn { color:var(--text); }
   .float-only { display:none; }
+  body.float .app-only { display:none !important; }
   body.float #menuBtn, body.float #drawer, body.float #overlay, body.float #settingsBtn, body.float #status { display:none !important; }
   body.float .float-only { display:inline-block; }
   body.float { background:#14171d; }
@@ -406,14 +407,14 @@
     btn.textContent = 'Copy';
     btn.onclick = () => copyText(code, btn);
     const saveBtn = document.createElement('button');
-    saveBtn.className = 'copybtn';
+    saveBtn.className = 'copybtn app-only';
     saveBtn.textContent = 'Lưu file';
     saveBtn.onclick = () => {
       const ext = extFor(lang);
       saveFileDownload('code-' + Date.now() + '.' + ext, code, mimeFor(ext));
     };
     const wsBtn = document.createElement('button');
-    wsBtn.className = 'copybtn';
+    wsBtn.className = 'copybtn app-only';
     wsBtn.textContent = '+ Workspace';
     wsBtn.onclick = () => {
       const path = 'files/file-' + Date.now() + '.' + extFor(lang);
@@ -436,7 +437,11 @@
     };
     // Ưu tiên cầu nối Android: ghi thẳng vào bộ nhớ tạm của máy
     if (window.Android && Android.copyText) {
-      try { Android.copyText(t); done(); return; } catch (e) { /* dự phòng bên dưới */ }
+      try { Android.copyText(t); done(); return; } catch (e) { setStatus('Copy lỗi: ' + e.message); return; }
+    }
+    if (document.body.classList.contains('float')) {
+      setStatus('Bong bóng chưa có chức năng copy, hãy cài APK mới (v40 trở lên)');
+      return;
     }
     const fallback = () => {
       const ta = document.createElement('textarea');
