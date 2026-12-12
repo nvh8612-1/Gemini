@@ -434,6 +434,10 @@
       btn.textContent = 'Đã copy';
       setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
     };
+    // Ưu tiên cầu nối Android: ghi thẳng vào bộ nhớ tạm của máy
+    if (window.Android && Android.copyText) {
+      try { Android.copyText(t); done(); return; } catch (e) { /* dự phòng bên dưới */ }
+    }
     const fallback = () => {
       const ta = document.createElement('textarea');
       ta.value = t;
