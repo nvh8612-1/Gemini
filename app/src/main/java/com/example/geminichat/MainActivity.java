@@ -2,6 +2,8 @@ package com.example.geminichat;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentCallbacks2;
 import android.content.res.Configuration;
 import android.content.pm.PackageManager;
@@ -122,6 +124,15 @@ public class MainActivity extends Activity {
 
     // Cầu nối cho JS: lưu file vào thư mục Download
     private class Bridge {
+        // Copy chắc chắn hoạt động trên WebView, không phụ thuộc quyền clipboard của trình duyệt
+        @JavascriptInterface
+        public void copyText(String text) {
+            runOnUiThread(() -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("gemini", text));
+            });
+        }
+
         @JavascriptInterface
         public String saveFile(String name, String content, String mime) {
             try {

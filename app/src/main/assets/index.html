@@ -631,7 +631,11 @@
   function addMenuBtn(label, fn) {
     const b = document.createElement('button');
     b.textContent = label;
-    b.onclick = (ev) => { ev.stopPropagation(); hideMsgMenu(); fn(); };
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      hideMsgMenu();
+      try { fn(); } catch (e) { setStatus('Lỗi: ' + e.message); }
+    };
     menu.appendChild(b);
   }
   function hideMsgMenu() { menu.classList.remove('show'); }
@@ -640,6 +644,10 @@
 
   function copyPlain(t) {
     const done = () => setStatus('Đã copy tin nhắn');
+    // Ưu tiên cầu nối Android (chắc chắn chạy trong app chính)
+    if (window.Android && Android.copyText) {
+      try { Android.copyText(t); done(); return; } catch (e) { /* rơi xuống cách dự phòng */ }
+    }
     const fallback = () => {
       const ta = document.createElement('textarea');
       ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
