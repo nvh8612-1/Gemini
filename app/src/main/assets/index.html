@@ -798,10 +798,24 @@
     return { uri: f.uri, mimeType: mime };
   }
 
-  async function uploadAttachment(f) {
-    if (f.size > FILES_API_MAX) throw new Error('file quá lớn (tối đa 2GB)');
+  // Gemini chỉ nhận image/*, text/*, video/*, audio/* và PDF khi tải lên
+  const TEXT_CODE_EXTS = ['txt','md','csv','py','js','ts','jsx','tsx','java','kt','kts','c','h','cpp','cs','go','rs','php','rb','sql','sh','yml','yaml','xml','log','ini','toml','gradle','properties','dart','swift','vue','svelte','json','bat','ps1'];
+  function guessMime(f) {
     const ext = (f.name.split('.').pop() || '').toLowerCase();
-    const mime = (typeof IMAGE_MIME !== 'undefined' && IMAGE_MIME[ext]) || f.type || 'application/octet-stream';
+    if (IMAGE_MIME[ext]) return IMAGE_MIME[ext];
+    const av = { mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', ogg: 'audio/ogg', flac: 'audio/flac' };
+    if (av[ext]) return av[ext];
+    if (ext === 'html' || ext === 'htm') return 'text/html';
+    if (ext === 'css') return 'text/css';
+    if (TEXT_CODE_EXTS.indexOf(ext) !== -1) return 'text/plain';
+    return f.type || 'application/octet-stream';
+  }
+  function isUploadable(mime) {
+    return /^(image|text|video|audio)\//.test(mime) || mime === 'application/pdf';
+  }
+
+  async function uploadAttachment(f, mime) {
+    if (f.size > FILES_API_MAX) throw new Error('file quá lớn (tối đa 2GB)');
     progressSet(0);
     setStatus('Đang tải lên ' + f.name + '...');
     const fileData = await uploadToGemini(f, mime, (pct, loaded, total) => {
@@ -814,7 +828,11 @@
   async function readAttachment(f) {
     const name = f.name;
     // File lớn: tải lên Gemini Files API, không đọc vào RAM
-    if (f.size > FILES_API_MIN) return uploadAttachment(f);
+    if (f.size > FILES_API_MIN) {
+      // File lớn đúng định dạng Gemini hỗ trợ: tải lên. Các định dạng khác (.pcap, .bin...) sẽ bóc chuỗi theo luồng bên dưới.
+      const mime = guessMime(f);
+      if (isUploadable(mime)) return uploadAttachment(f, mime);
+    }
     const ext = (name.split('.').pop() || '').toLowerCase();
 
     if (IMAGE_MIME[ext]) {
