@@ -311,16 +311,34 @@
       return Object.assign(defaults(), d || {});
     } catch (e) { return defaults(); }
   }
+  let lastRaw = null;
   function save() {
     if (S.messages.length > MAX_MESSAGES) S.messages = S.messages.slice(-MAX_MESSAGES);
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(S));
+      lastRaw = JSON.stringify(S);
+      localStorage.setItem(STORE_KEY, lastRaw);
     } catch (e) {
-      // Hết dung lượng lưu trữ: giữ ít tin nhắn hơn rồi lưu lại, tránh crash
+      // Hết dung lượng lưu trữ: giữ ít tin nhắn hơn rồi lưu lại
       S.messages = S.messages.slice(-20);
-      try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e2) { setStatus('Bộ nhớ đầy, hãy xóa bớt lịch sử'); }
+      try { lastRaw = JSON.stringify(S); localStorage.setItem(STORE_KEY, lastRaw); }
+      catch (e2) { setStatus('Bộ nhớ đầy, hãy xóa bớt lịch sử'); }
     }
   }
+
+  // Đồng bộ tin nhắn giữa app chính và bong bóng: nếu cửa sổ kia đã ghi dữ liệu mới thì tải lại
+  function syncFromStore() {
+    if (busy) return;
+    let cur = null;
+    try { cur = localStorage.getItem(STORE_KEY); } catch (e) { return; }
+    if (!cur || cur === lastRaw) return;
+    try {
+      S = Object.assign(defaults(), JSON.parse(cur));
+      lastRaw = cur;
+      renderChat(); renderDrawer(); renderPrompts(); updateWsTag(); renderDeepThink();
+    } catch (e) { /* dữ liệu lỗi thì bỏ qua */ }
+  }
+  window.addEventListener('storage', (e) => { if (e.key === STORE_KEY) syncFromStore(); });
+  setInterval(syncFromStore, 1000);
 
   function activePrompt() { return S.prompts.find(p => p.id === S.activePromptId) || null; }
 
@@ -1343,6 +1361,7 @@ jobs:
   }
 
   async function send() {
+    syncFromStore();
     if (busy) return;
     const text = input.value.trim();
     if (text === '/gitzip') { input.value = ''; autoGrow(); gitZip(); return; }
