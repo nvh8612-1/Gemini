@@ -745,6 +745,19 @@
     return out.length > cap ? out.slice(0, cap) + '\n...(đã cắt bớt)' : out;
   }
 
+  // Trích chuỗi ký tự đọc được từ dữ liệu nhị phân (kiểu lệnh strings)
+  function printableStrings(bytes) {
+    const out = [];
+    let cur = '';
+    for (let i = 0; i < bytes.length; i++) {
+      const c = bytes[i];
+      if (c >= 32 && c < 127) { cur += String.fromCharCode(c); }
+      else { if (cur.length >= 4) out.push(cur); cur = ''; }
+    }
+    if (cur.length >= 4) out.push(cur);
+    return out.join('\n');
+  }
+
   async function readZipText(name, blob) {
     if (!window.JSZip) throw new Error('chưa tải được JSZip (cần Internet)');
     const zip = await JSZip.loadAsync(blob);
